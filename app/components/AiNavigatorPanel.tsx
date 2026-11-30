@@ -1,11 +1,14 @@
 import {
   CheckCircle2,
   CreditCard,
+  Film,
   RotateCcw,
   Send,
   ShieldCheck,
   Sparkles,
   Undo2,
+  Volume2,
+  VolumeX,
   X,
   Zap,
 } from 'lucide-react';
@@ -23,12 +26,14 @@ import type {
   SubscriptionPlanId,
 } from '../ai/quota';
 import type { AnatomySex } from '../female-atlas';
+import { speakGuidanceText, stopSpeechGuidance } from '../utils/speech-guidance';
 import { Button } from '@/components/ui/button';
 
 interface ChatTurn {
   id: string;
   role: 'user' | 'assistant' | 'error';
   text: string;
+  promptTopic?: string;
   studyTip?: string;
   appliedActions?: string[];
   followUps?: string[];
@@ -43,9 +48,16 @@ interface Props {
   selectedConcept: Concept | null;
   visibleSystems: SystemId[];
   studyTrack: string;
+  activeSurgicalRegionId?: string | null;
+  surgicalLayerStep?: number;
+  activeAnimationId?: string | null;
   canUndoAiView: boolean;
   onUndoAiView: () => void;
   onExecuteActions: (actions: AiAction[]) => Promise<string[]>;
+  onLaunchStudioTopic?: (
+    topic: string,
+    options?: { autoplay?: boolean; record?: boolean },
+  ) => void;
 }
 
 export default function AiNavigatorPanel({
@@ -56,14 +68,19 @@ export default function AiNavigatorPanel({
   selectedConcept,
   visibleSystems,
   studyTrack,
+  activeSurgicalRegionId,
+  surgicalLayerStep,
+  activeAnimationId,
   canUndoAiView,
   onUndoAiView,
   onExecuteActions,
+  onLaunchStudioTopic,
 }: Props) {
   const [tab, setTab] = useState<'chat' | 'quota'>('chat');
   const [input, setInput] = useState('');
   const [turns, setTurns] = useState<ChatTurn[]>([]);
   const [sending, setSending] = useState(false);
+  const [autoSpeak, setAutoSpeak] = useState(false);
 
   // Kept strictly in React memory (never persisted to localStorage/sessionStorage)
   const [bearerToken, setBearerToken] = useState<string>('');
@@ -117,25 +134,34 @@ export default function AiNavigatorPanel({
     scrollEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
   }, [turns.length, sending]);
 
+  useEffect(() => {
+    if (!open) {
+      stopSpeechGuidance();
+    }
+    return () => {
+      stopSpeechGuidance();
+    };
+  }, [open]);
+
   const starterPrompts = useMemo(() => {
     if (selectedConcept) {
       return [
-        `Isolate ${selectedConcept.name} & explain its clinical anatomy`,
+        `Isolate ${selectedConcept.name} & color-code vessels`,
         `Show ${selectedConcept.name} in sagittal cross-section`,
-        `Open related structures & study quiz`,
+        `Direct a 3D video lecture about ${selectedConcept.name}`,
       ];
     }
     if (anatomySex === 'female') {
       return [
         'Show female reproductive organs & isolate uterus',
-        'Focus mammary gland and lymphatic context',
-        'Switch to front view with skeletal + urinary layers',
+        'Dissect pelvic floor layers & color-code arteries',
+        'Direct a 3D lecture on uterine blood supply',
       ];
     }
     return [
-      'Show only heart and arteries',
-      'Switch to female model and show uterus',
-      'Explain portal circulation & open 3D presentation',
+      'Peel chest wall surgical layers to reveal heart & coronary arteries',
+      'Play jaw TMJ opening animation and isolate mandible',
+      'Switch to female model & isolate uterus',
     ];
   }, [anatomySex, selectedConcept]);
 
@@ -217,6 +243,9 @@ export default function AiNavigatorPanel({
             selectedConceptName: selectedConcept?.name ?? null,
             visibleSystems,
             studyTrack,
+            activeSurgicalRegionId,
+            surgicalLayerStep,
+            activeAnimationId,
             candidateConcepts: buildCandidateConcepts(prompt),
           },
         }),
@@ -257,12 +286,18 @@ export default function AiNavigatorPanel({
           ? await onExecuteActions(data.payload.actions)
           : [];
 
+      const hasExplicitSpeech = data.payload.actions.some((a) => a.type === 'speak_narration');
+      if (autoSpeak && !hasExplicitSpeech) {
+        speakGuidanceText(data.payload.reply);
+      }
+
       setTurns((prev) => [
         ...prev,
         {
           id: `a_${Date.now()}`,
           role: 'assistant',
           text: data.payload!.reply,
+          promptTopic: prompt,
           studyTip: data.payload!.studyTip,
           appliedActions,
           followUps: data.payload!.followUpSuggestions,
@@ -384,6 +419,21 @@ export default function AiNavigatorPanel({
           </div>
         </div>
         <div className="ai-nav-head-actions">
+          <Button
+            variant="ghost"
+            className={`ai-mini-btn ${autoSpeak ? 'active' : ''}`}
+            aria-pressed={autoSpeak}
+            onClick={() => {
+              const next = !autoSpeak;
+              setAutoSpeak(next);
+              if (!next) stopSpeechGuidance();
+            }}
+            title={autoSpeak ? 'Mute AI auto voice narration' : 'Enable AI auto voice narration'}
+            aria-label={autoSpeak ? 'Disable AI voice narration' : 'Enable AI voice narration'}
+            data-testid="toggle-ai-voice-btn"
+          >
+            {autoSpeak ? <Volume2 size={14} /> : <VolumeX size={14} />}
+          </Button>
           {canUndoAiView && (
             <Button
               variant="ghost"
@@ -523,6 +573,17 @@ export default function AiNavigatorPanel({
                         </button>
                       ))}
                     </div>
+                  )}
+                  {turn.role === 'assistant' && turn.promptTopic && onLaunchStudioTopic && (
+                    <button
+                      type="button"
+                      className="mt-2 inline-flex items-center gap-1.5 rounded-md border border-teal-200 bg-teal-50 px-2.5 py-1 text-[11px] font-semibold text-teal-800 hover:bg-teal-100"
+                      onClick={() =>
+                        onLaunchStudioTopic(turn.promptTopic!, { autoplay: true, record: false })
+                      }
+                    >
+                      <Film size={12} /> Turn into 3D Lecture in Studio
+                    </button>
                   )}
                   {typeof turn.creditsCharged === 'number' && (
                     <span className="ai-msg-meter">

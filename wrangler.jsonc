@@ -1,0 +1,30 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "alphatomy",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-01-01",
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*", "/models/*.bin"]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "alphatomy-db",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "vars": {
+    "NODE_ENV": "production",
+    "COMMERCIAL_TRADING_NAME": "Alphatomy",
+    "BILLING_PROVIDER": "whop",
+    "BILLING_ENVIRONMENT": "sandbox",
+    "BILLING_CHECKOUT_MODE": "whop_embedded",
+    "BILLING_PORTAL_URL": "https://whop.com/orders",
+    "BILLING_APPROVED_DOMAIN": "alphatomy.elysiumforge.solutions",
+    "COMMERCIAL_POLICIES_PUBLISHED": "true",
+    "AI_REQUIRE_SUBSCRIPTION": "false"
+  }
+}

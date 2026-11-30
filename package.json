@@ -10,6 +10,7 @@
     "start": "tsx server.ts",
     "build": "vite build",
     "build:vercel": "COPY_PUBLIC_DIR=true vite build",
+    "build:cf": "COPY_PUBLIC_DIR=true vite build",
     "check": "tsc --noEmit",
     "lint": "oxlint app web",
     "validate:atlas": "node scripts/validate-atlas.mjs",

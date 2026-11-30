@@ -137,6 +137,10 @@ interface Props {
   onOpenRelationships?: (conceptId: string) => void;
   onOpenActivity?: (route: AppRoute, targetId?: string) => void;
   onOpenStudyContext?: (input: StudyContextInput) => void;
+  onLaunchAiPresentation?: (
+    topic: string,
+    options?: { autoplay?: boolean; record?: boolean },
+  ) => void;
 }
 
 type RailTab = 'systems' | 'studio';
@@ -180,6 +184,7 @@ export default function ExplorerView({
   onOpenRelationships,
   onOpenActivity,
   onOpenStudyContext,
+  onLaunchAiPresentation,
 }: Props) {
   const studioRef = useRef<HTMLDivElement>(null);
   const detailTitle = useRef<HTMLHeadingElement>(null);
@@ -225,6 +230,7 @@ export default function ExplorerView({
   const [sceneError, setSceneError] = useState('');
   const [panel, setPanel] = useState<'layers' | 'search' | null>(null);
   const [aiOpen, setAiOpen] = useState(false);
+  const [aiPartColorOverrides, setAiPartColorOverrides] = useState<Record<string, string>>({});
   const [aiUndoSnapshot, setAiUndoSnapshot] = useState<{
     engine: InteractionEngineState;
     view: View;
@@ -232,6 +238,7 @@ export default function ExplorerView({
     chosen: Concept | null;
     visualizationMode: VisualizationMode;
     brainRegionalColors: boolean;
+    aiPartColorOverrides: Record<string, string>;
   } | null>(null);
   const [details, setDetails] = useState(false);
   const [query, setQuery] = useState('');
@@ -352,18 +359,20 @@ export default function ExplorerView({
     [atlas, activeSurgicalRegion],
   );
 
-  const partColorOverrides = useMemo(
-    () =>
-      effectiveAtlas
-        ? resolvePartColorOverrides({
-            atlas: effectiveAtlas,
-            visualizationMode,
-            brainRegionalEnabled: brainRegionalColors,
-            activeMusclePilotId,
-          })
-        : undefined,
-    [effectiveAtlas, visualizationMode, brainRegionalColors, activeMusclePilotId],
-  );
+  const partColorOverrides = useMemo(() => {
+    const base = effectiveAtlas
+      ? resolvePartColorOverrides({
+          atlas: effectiveAtlas,
+          visualizationMode,
+          brainRegionalEnabled: brainRegionalColors,
+          activeMusclePilotId,
+        })
+      : undefined;
+    if (Object.keys(aiPartColorOverrides).length === 0) {
+      return base;
+    }
+    return { ...base, ...aiPartColorOverrides };
+  }, [effectiveAtlas, visualizationMode, brainRegionalColors, activeMusclePilotId, aiPartColorOverrides]);
 
   const sceneState: SceneState = useMemo(() => {
     if (!atlas || !registry) {
@@ -969,6 +978,7 @@ export default function ExplorerView({
     setVisualizationMode('natural');
     setBrainRegionalColors(false);
     setActiveMusclePilotId(null);
+    setAiPartColorOverrides({});
     setView('three-quarter');
     setInteractionMode('orbit');
     setRotate(false);
@@ -993,11 +1003,31 @@ export default function ExplorerView({
         chosen,
         visualizationMode,
         brainRegionalColors,
+        aiPartColorOverrides,
       });
 
       let workingSex = anatomySex;
       let loadedFemale = femaleAtlas;
       const appliedLabels: string[] = [];
+
+      const buildSearchAtlas = (): Atlas | null => {
+        if (!atlas) return null;
+        return {
+          ...atlas,
+          parts: getActivePartsForSex(atlas, loadedFemale, workingSex, {
+            shared: sharedOverlay,
+            male: maleOverlay,
+            optionalPregnancy: pregnancyOverlay,
+            includePregnancy: workingSex === 'female' && showPregnancyLayer,
+          }),
+          concepts: getActiveConceptsForSex(atlas, loadedFemale, workingSex, {
+            shared: sharedOverlay,
+            male: maleOverlay,
+            optionalPregnancy: pregnancyOverlay,
+            includePregnancy: workingSex === 'female' && showPregnancyLayer,
+          }),
+        };
+      };
 
       for (const action of actions) {
         if (action.type === 'switch_sex') {
@@ -1018,6 +1048,7 @@ export default function ExplorerView({
           setVisualizationMode('natural');
           setBrainRegionalColors(false);
           setActiveMusclePilotId(null);
+          setAiPartColorOverrides({});
           setView('three-quarter');
           setInteractionMode('orbit');
           setRotate(false);
@@ -1062,21 +1093,7 @@ export default function ExplorerView({
               // Continue with base atlas
             }
           }
-          const searchAtlas: Atlas = {
-            ...atlas,
-            parts: getActivePartsForSex(atlas, loadedFemale, workingSex, {
-              shared: sharedOverlay,
-              male: maleOverlay,
-              optionalPregnancy: pregnancyOverlay,
-              includePregnancy: workingSex === 'female' && showPregnancyLayer,
-            }),
-            concepts: getActiveConceptsForSex(atlas, loadedFemale, workingSex, {
-              shared: sharedOverlay,
-              male: maleOverlay,
-              optionalPregnancy: pregnancyOverlay,
-              includePregnancy: workingSex === 'female' && showPregnancyLayer,
-            }),
-          };
+          const searchAtlas = buildSearchAtlas();
           const resolved = resolveConceptForAiQuery(action.query, searchAtlas, loadedFemale);
           if (resolved) {
             if (resolved.requiresSex && resolved.requiresSex !== workingSex) {
@@ -1097,6 +1114,74 @@ export default function ExplorerView({
             setDetails(true);
             appliedLabels.push(`Focused ${resolved.concept.name}`);
           }
+        } else if (action.type === 'hide_structure') {
+          const searchAtlas = buildSearchAtlas();
+          const resolved = resolveConceptForAiQuery(action.query, searchAtlas, loadedFemale);
+          if (resolved) {
+            setEngine((st) => hideParts(st, resolved.concept.elements));
+            appliedLabels.push(`Peeled away ${resolved.concept.name}`);
+          }
+        } else if (action.type === 'color_structures') {
+          const searchAtlas = buildSearchAtlas();
+          if (searchAtlas) {
+            const nextOverrides: Record<string, string> = action.clearExisting
+              ? {}
+              : { ...aiPartColorOverrides };
+            const coloredNames: string[] = [];
+            const systemsToEnsure = new Set<SystemId>();
+            const partById = new Map(searchAtlas.parts.map((p) => [p.id, p]));
+            for (const entry of action.entries) {
+              const resolved = resolveConceptForAiQuery(entry.query, searchAtlas, loadedFemale);
+              if (resolved) {
+                for (const pid of resolved.concept.elements) {
+                  nextOverrides[pid] = entry.hex;
+                  const p = partById.get(pid);
+                  if (p) systemsToEnsure.add(p.system);
+                }
+                coloredNames.push(resolved.concept.name);
+              }
+            }
+            if (coloredNames.length > 0) {
+              setAiPartColorOverrides(nextOverrides);
+              if (systemsToEnsure.size > 0) {
+                setEngine((st) => ({
+                  ...st,
+                  visible: Array.from(new Set([...st.visible, ...systemsToEnsure])),
+                }));
+              }
+              appliedLabels.push(`Color-coded: ${coloredNames.slice(0, 3).join(', ')}`);
+            }
+          }
+        } else if (action.type === 'surgical_dissection') {
+          const region = SURGICAL_ANATOMY_REGIONS.find((r) => r.id === action.regionId);
+          if (region) {
+            setActiveSurgicalRegionId(region.id);
+            setRailTab('studio');
+            setStudioSubTab('surgical');
+            applySurgicalLayerStep(action.peeledLayerCount, region);
+            appliedLabels.push(`Surgical peel (${region.title}: layer ${action.peeledLayerCount})`);
+          }
+        } else if (action.type === 'play_animation') {
+          const animSpec = registry?.animations.find((a) => a.id === action.animationId);
+          if (animSpec) {
+            setRailTab('studio');
+            setStudioSubTab('motion');
+            selectAndPlayAnimation(animSpec.id, !isSoftwareWebGL() && (action.playing ?? true));
+            if (typeof action.speed === 'number') {
+              setEngine((st) => ({ ...st, animationSpeed: action.speed! }));
+            }
+            appliedLabels.push(`Animation: ${animSpec.title}`);
+          }
+        } else if (action.type === 'speak_narration') {
+          const mod = await import('../utils/speech-guidance');
+          mod.speakGuidanceText(action.text);
+          appliedLabels.push('Speaking guided narration');
+        } else if (action.type === 'launch_presentation' && onLaunchAiPresentation) {
+          appliedLabels.push(`Directing Studio lecture: ${action.topic}`);
+          onLaunchAiPresentation(action.topic, {
+            autoplay: action.autoplay,
+            record: action.record,
+          });
         } else if (action.type === 'set_camera_view') {
           setView(action.view);
           setRotate(false);
@@ -1163,11 +1248,19 @@ export default function ExplorerView({
       chosen,
       visualizationMode,
       brainRegionalColors,
+      aiPartColorOverrides,
       femaleAtlas,
       selectAnatomySex,
       activeSystems,
       atlas,
+      sharedOverlay,
+      maleOverlay,
+      pregnancyOverlay,
+      showPregnancyLayer,
+      applySurgicalLayerStep,
+      registry,
       onOpenActivity,
+      onLaunchAiPresentation,
     ],
   );
 
@@ -1181,6 +1274,7 @@ export default function ExplorerView({
     setChosen(aiUndoSnapshot.chosen);
     setVisualizationMode(aiUndoSnapshot.visualizationMode);
     setBrainRegionalColors(aiUndoSnapshot.brainRegionalColors);
+    setAiPartColorOverrides(aiUndoSnapshot.aiPartColorOverrides);
     setAiUndoSnapshot(null);
   }, [aiUndoSnapshot, anatomySex, selectAnatomySex]);
 
@@ -2841,9 +2935,13 @@ export default function ExplorerView({
             selectedConcept={chosen}
             visibleSystems={engine.visible}
             studyTrack={studyState.profile.track}
+            activeSurgicalRegionId={activeSurgicalRegionId}
+            surgicalLayerStep={surgicalLayerStep}
+            activeAnimationId={engine.activeAnimationId}
             canUndoAiView={Boolean(aiUndoSnapshot)}
             onUndoAiView={undoAiView}
             onExecuteActions={executeAiActions}
+            onLaunchStudioTopic={onLaunchAiPresentation}
           />
 
           <nav className="view-controls glass" aria-label="Camera controls">

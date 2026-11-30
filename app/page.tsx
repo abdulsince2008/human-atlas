@@ -133,6 +133,12 @@ export default function Home() {
       return r === 'present' && pid ? { id: pid, seq: 1 } : null;
     },
   );
+  const [aiDirectorIntent, setAiDirectorIntent] = useState<{
+    topic: string;
+    autoplay?: boolean;
+    record?: boolean;
+    seq: number;
+  } | null>(null);
   const [atlas, setAtlas] = useState<Atlas | null>(null);
   const [atlasError, setAtlasError] = useState('');
   const [selectedSystem, setSelectedSystem] = useState<CanonicalSystemId>('cardiovascular');
@@ -488,6 +494,25 @@ export default function Home() {
     setRoute('present');
     window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
   }, []);
+
+  const launchAiPresentationFromExplorer = useCallback(
+    (topic: string, options?: { autoplay?: boolean; record?: boolean }) => {
+      const clean = topic.trim();
+      if (!clean) return;
+      setAiDirectorIntent((prev) => ({
+        topic: clean,
+        autoplay: options?.autoplay ?? true,
+        record: options?.record ?? false,
+        seq: (prev?.seq ?? 0) + 1,
+      }));
+      if (window.location.hash !== '#/present') {
+        window.location.hash = '#/present';
+      }
+      setRoute('present');
+      window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+    },
+    [],
+  );
 
   const openStudyContext = useCallback(
     (input: StudyContextInput, originRoute?: AppRoute) => {
@@ -873,6 +898,7 @@ export default function Home() {
                     atlas={atlas}
                     atlasError={atlasError}
                     initialPresentationIntent={presentationIntent}
+                    initialAiDirectorIntent={aiDirectorIntent}
                     onInspectConcept={inspectConceptIn3D}
                     onOpenClinical={() => navigate('clinical')}
                     onOpenStudyContext={(input) => openStudyContext(input, 'present')}
@@ -899,6 +925,7 @@ export default function Home() {
                     onOpenFullSearch={() => navigate('search')}
                     onOpenRelationships={openRelationships}
                     onOpenActivity={openActivityFromExplorer}
+                    onLaunchAiPresentation={launchAiPresentationFromExplorer}
                     onOpenStudyContext={(input) => openStudyContext(input, 'explorer')}
                   />
                 </Suspense>

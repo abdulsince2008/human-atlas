@@ -1,0 +1,748 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { gzipSync } from 'node:zlib';
+import type { D1Database, D1PreparedStatement, D1Result, EdgeEnv, PagesFunctionContext } from './cf-types';
+import { handleEdgeRequest } from './app';
+import workerEntry from './index';
+import { onRequest as pagesApiOnRequest } from '../functions/api/[[path]]';
+import { signWhopStandardWebhookEdge } from './edge-billing-service';
+import { hmacSha256Hex } from './edge-crypto';
+
+function createMockD1Database(): { db: D1Database; raw: DatabaseSync } {
+  const raw = new DatabaseSync(':memory:');
+  raw.exec('PRAGMA foreign_keys = ON;');
+  const migrationSql = fs.readFileSync(
+    path.resolve(process.cwd(), 'migrations', '0001_init.sql'),
+    'utf8',
+  );
+  raw.exec(migrationSql);
+
+  class MockPreparedStatement implements D1PreparedStatement {
+    private params: unknown[] = [];
+
+    constructor(
+      private readonly sqlite: DatabaseSync,
+      private readonly query: string,
+    ) {}
+
+    bind(...values: unknown[]): D1PreparedStatement {
+      const next = new MockPreparedStatement(this.sqlite, this.query);
+      next.params = values;
+      return next;
+    }
+
+    private toSqlValues(): (string | number | Uint8Array | null)[] {
+      return this.params.map((v) => {
+        if (v === undefined || v === null) return null;
+        if (typeof v === 'boolean') return v ? 1 : 0;
+        if (typeof v === 'string' || typeof v === 'number' || v instanceof Uint8Array) return v;
+        return String(v);
+      });
+    }
+
+    async first<T = Record<string, unknown>>(colName?: string): Promise<T | null> {
+      const stmt = this.sqlite.prepare(this.query);
+      const row = stmt.get(...this.toSqlValues()) as Record<string, unknown> | undefined;
+      if (!row) return null;
+      if (colName) {
+        return ((row[colName] as T) ?? null) as T | null;
+      }
+      return row as T;
+    }
+
+    async all<T = Record<string, unknown>>(): Promise<D1Result<T>> {
+      const stmt = this.sqlite.prepare(this.query);
+      const rows = stmt.all(...this.toSqlValues()) as T[];
+      return {
+        results: rows,
+        success: true,
+        meta: { changes: 0 },
+      };
+    }
+
+    async run<T = Record<string, unknown>>(): Promise<D1Result<T>> {
+      const stmt = this.sqlite.prepare(this.query);
+      const res = stmt.run(...this.toSqlValues());
+      return {
+        results: [],
+        success: true,
+        meta: { changes: Number(res.changes ?? 0) },
+      };
+    }
+
+    execSync(): D1Result {
+      const stmt = this.sqlite.prepare(this.query);
+      const res = stmt.run(...this.toSqlValues());
+      return {
+        results: [],
+        success: true,
+        meta: { changes: Number(res.changes ?? 0) },
+      };
+    }
+  }
+
+  const db: D1Database = {
+    prepare(query: string) {
+      return new MockPreparedStatement(raw, query);
+    },
+    async batch<T = Record<string, unknown>>(
+      statements: D1PreparedStatement[],
+    ): Promise<D1Result<T>[]> {
+      raw.exec('BEGIN IMMEDIATE;');
+      try {
+        const results: D1Result<T>[] = [];
+        for (const stmt of statements) {
+          const mock = stmt as MockPreparedStatement;
+          results.push(mock.execSync() as D1Result<T>);
+        }
+        raw.exec('COMMIT;');
+        return results;
+      } catch (err) {
+        raw.exec('ROLLBACK;');
+        throw err;
+      }
+    },
+  };
+
+  return { db, raw };
+}
+
+function createBaseEnv(db: D1Database, overrides: Partial<EdgeEnv> = {}): EdgeEnv {
+  return {
+    DB: db,
+    NODE_ENV: 'test',
+    BILLING_PROVIDER: 'whop',
+    BILLING_ENVIRONMENT: 'sandbox',
+    AI_QUOTA_SIGNING_SECRET: 'test_signing_secret_32bytes_hex_00112233',
+    BILLING_WEBHOOK_SECRET: 'whsec_dGVzdF93aG9wX3NlY3JldF9rZXlfMTIzNDU2',
+    BILLING_APPROVED_DOMAIN: 'alphatomy.elysiumforge.solutions',
+    BILLING_PRODUCT_STUDENT_PLUS: 'prod_student_plus',
+    BILLING_PRICE_STUDENT_PLUS_MONTHLY: 'plan_student_mo',
+    BILLING_PRICE_STUDENT_PLUS_ANNUAL: 'plan_student_yr',
+    BILLING_PRODUCT_EDUCATOR_PLUS: 'prod_educator_plus',
+    BILLING_PRICE_EDUCATOR_PLUS_MONTHLY: 'plan_educator_mo',
+    BILLING_PRICE_EDUCATOR_PLUS_ANNUAL: 'plan_educator_yr',
+    BILLING_PRODUCT_AI_MONTHLY: 'prod_ai_mo',
+    BILLING_PRICE_AI_MONTHLY: 'plan_ai_mo',
+    BILLING_PRODUCT_AI_BURST: 'prod_ai_burst',
+    BILLING_PRICE_AI_BURST: 'plan_ai_burst',
+    ...overrides,
+  };
+}
+
+test('Cloudflare edge source files contain zero node:* runtime imports', () => {
+  const dirsToScan = ['worker', 'functions'];
+  for (const dir of dirsToScan) {
+    const absDir = path.resolve(process.cwd(), dir);
+    const walk = (current: string) => {
+      for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
+        const full = path.join(current, entry.name);
+        if (entry.isDirectory()) {
+          walk(full);
+        } else if (entry.name.endsWith('.ts') && !entry.name.endsWith('.test.ts')) {
+          const content = fs.readFileSync(full, 'utf8');
+          assert.equal(
+            /from\s+['"]node:/.test(content),
+            false,
+            `${full} must not import Node built-in modules`,
+          );
+        }
+      }
+    };
+    walk(absDir);
+  }
+});
+
+test('Edge health, config, and Pages Functions adapter respond cleanly', async () => {
+  const { db, raw } = createMockD1Database();
+  try {
+    const env = createBaseEnv(db);
+
+    const healthRes = await handleEdgeRequest(
+      new Request('https://alphatomy.elysiumforge.solutions/api/ai/health'),
+      env,
+    );
+    assert.equal(healthRes.status, 200);
+    const healthJson = (await healthRes.json()) as {
+      ok: boolean;
+      runtime: string;
+      model: string;
+    };
+    assert.equal(healthJson.ok, true);
+    assert.equal(healthJson.runtime, 'cloudflare-edge');
+    assert.equal(healthJson.model, 'gemini-4-hydrogen');
+
+    const configRes = await handleEdgeRequest(
+      new Request('https://alphatomy.elysiumforge.solutions/api/billing/config'),
+      env,
+    );
+    assert.equal(configRes.status, 200);
+    const configJson = (await configRes.json()) as {
+      ok: boolean;
+      snapshot: { seller: { billingProvider: string }; sandboxReady: boolean };
+    };
+    assert.equal(configJson.ok, true);
+    assert.equal(configJson.snapshot.seller.billingProvider, 'whop');
+    assert.equal(configJson.snapshot.sandboxReady, true);
+
+    const pagesRes = await pagesApiOnRequest({
+      request: new Request('https://alphatomy.elysiumforge.solutions/api/ai/health'),
+      env,
+      params: { path: ['ai', 'health'] },
+      waitUntil: () => {},
+      next: async () => new Response('unused'),
+    } as PagesFunctionContext);
+    assert.equal(pagesRes.status, 200);
+  } finally {
+    raw.close();
+  }
+});
+
+test('Production mode strictly enforces AI_QUOTA_SIGNING_SECRET and blocks sandbox simulator', async () => {
+  const { db, raw } = createMockD1Database();
+  try {
+    const missingSecretEnv = createBaseEnv(db, {
+      NODE_ENV: 'production',
+      AI_QUOTA_SIGNING_SECRET: '',
+    });
+    const entRes = await handleEdgeRequest(
+      new Request('https://alphatomy.elysiumforge.solutions/api/billing/entitlements'),
+      missingSecretEnv,
+    );
+    assert.equal(entRes.status, 503);
+    const entJson = (await entRes.json()) as { code: string };
+    assert.equal(entJson.code, 'SECRET_NOT_CONFIGURED');
+
+    const prodEnv = createBaseEnv(db, { NODE_ENV: 'production' });
+    const simRes = await handleEdgeRequest(
+      new Request('https://alphatomy.elysiumforge.solutions/api/billing/sandbox/simulate', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-requested-with': 'Anatomy360',
+        },
+        body: JSON.stringify({ scenario: 'purchase_student_monthly' }),
+      }),
+      prodEnv,
+    );
+    assert.equal(simRes.status, 403);
+    const simJson = (await simRes.json()) as { code: string };
+    assert.equal(simJson.code, 'FORBIDDEN_IN_PRODUCTION');
+  } finally {
+    raw.close();
+  }
+});
+
+test('Sandbox simulation persists upgrade, credit burst, cancellation, and refund in D1', async () => {
+  const { db, raw } = createMockD1Database();
+  try {
+    const env = createBaseEnv(db);
+
+    const initRes = await handleEdgeRequest(
+      new Request('https://alphatomy.elysiumforge.solutions/api/billing/entitlements'),
+      env,
+    );
+    assert.equal(initRes.status, 200);
+    const setCookie = initRes.headers.get('Set-Cookie') ?? '';
+    assert.match(setCookie, /HttpOnly/);
+    assert.match(setCookie, /Secure/);
+    assert.match(setCookie, /SameSite=None/);
+    assert.match(setCookie, /Partitioned/);
+
+    const initJson = (await initRes.json()) as {
+      bearerToken: string;
+      entitlement: {
+        accountId: string;
+        activePlanId: string;
+        entitlements: { studentPlusFeatures: boolean };
+      };
+    };
+    assert.ok(initJson.bearerToken.includes('.'));
+    assert.equal(initJson.entitlement.activePlanId, 'free_explorer');
+    assert.equal(initJson.entitlement.entitlements.studentPlusFeatures, false);
+
+    // Upgrade to student_plus monthly
+    const upgRes = await handleEdgeRequest(
+      new Request('https://alphatomy.elysiumforge.solutions/api/billing/sandbox/simulate', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${initJson.bearerToken}`,
+          'x-requested-with': 'Anatomy360',
+        },
+        body: JSON.stringify({ scenario: 'purchase_student_monthly' }),
+      }),
+      env,
+    );
+    assert.equal(upgRes.status, 200);
+    const upgJson = (await upgRes.json()) as {
+      entitlement: {
+        activePlanId: string;
+        hasActivePaidSubscription: boolean;
+        entitlements: { studentPlusFeatures: boolean };
+        aiQuota: { creditsRemaining: number };
+      };
+    };
+    assert.equal(upgJson.entitlement.activePlanId, 'student_plus');
+    assert.equal(upgJson.entitlement.hasActivePaidSubscription, true);
+    assert.equal(upgJson.entitlement.entitlements.studentPlusFeatures, true);
+    assert.equal(upgJson.entitlement.aiQuota.creditsRemaining, 262_000);
+
+    // Add AI burst pack
+    const burstRes = await handleEdgeRequest(
+      new Request('https://alphatomy.elysiumforge.solutions/api/billing/sandbox/simulate', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${initJson.bearerToken}`,
+          'x-requested-with': 'Anatomy360',
+        },
+        body: JSON.stringify({ scenario: 'purchase_ai_burst' }),
+      }),
+      env,
+    );
+    assert.equal(burstRes.status, 200);
+    const burstJson = (await burstRes.json()) as {
+      entitlement: { aiQuota: { creditsRemaining: number } };
+    };
+    assert.equal(burstJson.entitlement.aiQuota.creditsRemaining, 912_000);
+
+    // Refund last transaction (AI burst) and confirm reversal
+    const refundRes = await handleEdgeRequest(
+      new Request('https://alphatomy.elysiumforge.solutions/api/billing/sandbox/simulate', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${initJson.bearerToken}`,
+          'x-requested-with': 'Anatomy360',
+        },
+        body: JSON.stringify({ scenario: 'refund' }),
+      }),
+      env,
+    );
+    assert.equal(refundRes.status, 200);
+    const refundJson = (await refundRes.json()) as {
+      entitlement: {
+        activePlanId: string;
+        refundStatus: string;
+        hasActivePaidSubscription: boolean;
+      };
+    };
+    assert.equal(refundJson.entitlement.refundStatus, 'refunded');
+    assert.equal(refundJson.entitlement.activePlanId, 'free_explorer');
+    assert.equal(refundJson.entitlement.hasActivePaidSubscription, false);
+  } finally {
+    raw.close();
+  }
+});
+
+test('Whop Standard Webhooks verify whsec_ & ws_ signatures, block replays, and grant D1 entitlements idempotently', async () => {
+  const { db, raw } = createMockD1Database();
+  try {
+    const env = createBaseEnv(db, {
+      BILLING_WEBHOOK_SECRET: 'ws_test_whop_secret_alpha_2026',
+    });
+
+    const entRes = await handleEdgeRequest(
+      new Request('https://alphatomy.elysiumforge.solutions/api/billing/entitlements'),
+      env,
+    );
+    const { entitlement } = (await entRes.json()) as {
+      entitlement: { accountId: string };
+    };
+
+    const webhookId = 'msg_whop_test_001';
+    const tsSec = Math.floor(Date.now() / 1000);
+    const payload = JSON.stringify({
+      id: webhookId,
+      type: 'payment.succeeded',
+      created_at: new Date().toISOString(),
+      data: {
+        id: 'pay_whop_001',
+        final_amount: 4.99,
+        currency: 'usd',
+        user: { id: 'user_whop_99' },
+        membership: { id: 'mem_whop_99' },
+        plan: { id: 'plan_student_mo' },
+        product: { id: 'prod_student_plus' },
+        metadata: { accountId: entitlement.accountId },
+      },
+    });
+
+    // Reject missing signature
+    const unauthRes = await handleEdgeRequest(
+      new Request('https://alphatomy.elysiumforge.solutions/api/billing/webhook/whop', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: payload,
+      }),
+      env,
+    );
+    assert.equal(unauthRes.status, 401);
+
+    // Reject expired replay timestamp (>300s)
+    const oldTs = tsSec - 600;
+    const staleSig = await signWhopStandardWebhookEdge({
+      webhookId,
+      timestampSec: oldTs,
+      rawBody: payload,
+      secret: env.BILLING_WEBHOOK_SECRET!,
+    });
+    const staleRes = await handleEdgeRequest(
+      new Request('https://alphatomy.elysiumforge.solutions/api/billing/webhook/whop', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'webhook-id': webhookId,
+          'webhook-timestamp': String(oldTs),
+          'webhook-signature': staleSig,
+        },
+        body: payload,
+      }),
+      env,
+    );
+    assert.equal(staleRes.status, 401);
+
+    // Accept valid Whop webhook
+    const validSig = await signWhopStandardWebhookEdge({
+      webhookId,
+      timestampSec: tsSec,
+      rawBody: payload,
+      secret: env.BILLING_WEBHOOK_SECRET!,
+    });
+    const okRes = await handleEdgeRequest(
+      new Request('https://alphatomy.elysiumforge.solutions/api/billing/webhook/whop', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'webhook-id': webhookId,
+          'webhook-timestamp': String(tsSec),
+          'webhook-signature': validSig,
+        },
+        body: payload,
+      }),
+      env,
+    );
+    assert.equal(okRes.status, 200);
+    const okJson = (await okRes.json()) as { ok: boolean; code: string; accountId: string };
+    assert.equal(okJson.ok, true);
+    assert.equal(okJson.code, 'PROVISIONED');
+    assert.equal(okJson.accountId, entitlement.accountId);
+
+    // Duplicate delivery is idempotent
+    const dupRes = await handleEdgeRequest(
+      new Request('https://alphatomy.elysiumforge.solutions/api/billing/webhook/whop', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'webhook-id': webhookId,
+          'webhook-timestamp': String(tsSec),
+          'webhook-signature': validSig,
+        },
+        body: payload,
+      }),
+      env,
+    );
+    assert.equal(dupRes.status, 200);
+    const dupJson = (await dupRes.json()) as { code: string; alreadyProcessed: boolean };
+    assert.equal(dupJson.code, 'ALREADY_PROCESSED');
+    assert.equal(dupJson.alreadyProcessed, true);
+  } finally {
+    raw.close();
+  }
+});
+
+test('AI Navigator enforces origin check, meters Gemini REST calls in D1, and settles AI webhooks', async () => {
+  const { db, raw } = createMockD1Database();
+  const originalFetch = globalThis.fetch;
+  try {
+    const env = createBaseEnv(db, {
+      GEMINI_API_KEY: 'test_gemini_placeholder_key',
+      AI_BILLING_WEBHOOK_SECRET: 'ai_webhook_test_secret_123',
+    });
+
+    // Reject state-changing POST without origin or custom header
+    const csrfRes = await handleEdgeRequest(
+      new Request('https://alphatomy.elysiumforge.solutions/api/ai/navigate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompt: 'Show the heart' }),
+      }),
+      env,
+    );
+    assert.equal(csrfRes.status, 403);
+    const csrfJson = (await csrfRes.json()) as { code: string };
+    assert.equal(csrfJson.code, 'FORBIDDEN_ORIGIN');
+
+    const aiEntRes = await handleEdgeRequest(
+      new Request('https://alphatomy.elysiumforge.solutions/api/ai/entitlement'),
+      env,
+    );
+    assert.equal(aiEntRes.status, 200);
+    const aiEntJson = (await aiEntRes.json()) as {
+      bearerToken: string;
+      account: { accountId: string; creditsRemaining: number };
+    };
+    assert.equal(aiEntJson.account.creditsRemaining, 12_000);
+
+    globalThis.fetch = (async () =>
+      new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      reply: 'Focusing on the heart in 3D.',
+                      studyTip: 'Notice the four chambers.',
+                      followUpSuggestions: ['Show coronary arteries'],
+                      actions: [{ type: 'focus_structure', query: 'Heart', isolate: true }],
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+          usageMetadata: {
+            promptTokenCount: 400,
+            candidatesTokenCount: 150,
+            totalTokenCount: 550,
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      )) as typeof fetch;
+
+    const navRes = await handleEdgeRequest(
+      new Request('https://alphatomy.elysiumforge.solutions/api/ai/navigate', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${aiEntJson.bearerToken}`,
+          Origin: 'https://alphatomy.elysiumforge.solutions',
+        },
+        body: JSON.stringify({
+          prompt: 'Focus on the heart',
+          context: { anatomySex: 'male', visibleSystems: ['cardiovascular'] },
+        }),
+      }),
+      env,
+    );
+    assert.equal(navRes.status, 200);
+    const navJson = (await navRes.json()) as {
+      ok: boolean;
+      usage: { creditsCharged: number };
+      account: { creditsRemaining: number; queriesUsed: number };
+    };
+    assert.equal(navJson.ok, true);
+    assert.equal(navJson.usage.creditsCharged, 1000);
+    assert.equal(navJson.account.creditsRemaining, 11_000);
+    assert.equal(navJson.account.queriesUsed, 1);
+
+    // Top up AI quota via signed /api/ai/billing/webhook
+    const aiPayBody = JSON.stringify({
+      provider: 'whop',
+      providerEventId: 'evt_ai_topup_001',
+      accountId: aiEntJson.account.accountId,
+      planId: 'student_monthly',
+      status: 'paid',
+      amountUsdCents: 499,
+      paidAt: Date.now(),
+    });
+    const aiSig = await hmacSha256Hex(env.AI_BILLING_WEBHOOK_SECRET!, aiPayBody);
+    const aiWhRes = await handleEdgeRequest(
+      new Request('https://alphatomy.elysiumforge.solutions/api/ai/billing/webhook', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-a360-webhook-signature': `sha256=${aiSig}`,
+        },
+        body: aiPayBody,
+      }),
+      env,
+    );
+    assert.equal(aiWhRes.status, 200);
+    const aiWhJson = (await aiWhRes.json()) as {
+      ok: boolean;
+      provisioned: boolean;
+      account: { creditsRemaining: number };
+    };
+    assert.equal(aiWhJson.ok, true);
+    assert.equal(aiWhJson.provisioned, true);
+    assert.equal(aiWhJson.account.creditsRemaining, 261_000);
+  } finally {
+    globalThis.fetch = originalFetch;
+    raw.close();
+  }
+});
+
+test('AI Lecture Director enforces origin guard, key safety, and settles D1 credits', async () => {
+  const { db, raw } = createMockD1Database();
+  const originalFetch = globalThis.fetch;
+  try {
+    const envNoKey = createBaseEnv(db, { GEMINI_API_KEY: '' });
+    const entRes = await handleEdgeRequest(
+      new Request('https://alphatomy.elysiumforge.solutions/api/ai/entitlement'),
+      envNoKey,
+    );
+    const entJson = (await entRes.json()) as {
+      bearerToken: string;
+      account: { creditsRemaining: number };
+    };
+    assert.equal(entJson.account.creditsRemaining, 12_000);
+
+    // 1. CSRF check blocks missing Origin / X-Requested-With
+    const csrfRes = await handleEdgeRequest(
+      new Request('https://alphatomy.elysiumforge.solutions/api/ai/direct-presentation', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ topic: 'Coronary artery supply' }),
+      }),
+      envNoKey,
+    );
+    assert.equal(csrfRes.status, 403);
+
+    // 2. Short topic returns 400
+    const badRes = await handleEdgeRequest(
+      new Request('https://alphatomy.elysiumforge.solutions/api/ai/direct-presentation', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${entJson.bearerToken}`,
+          Origin: 'https://alphatomy.elysiumforge.solutions',
+        },
+        body: JSON.stringify({ topic: 'ab' }),
+      }),
+      envNoKey,
+    );
+    assert.equal(badRes.status, 400);
+
+    // 3. Missing key fails cleanly (503) without deducting credits
+    const missingKeyRes = await handleEdgeRequest(
+      new Request('https://alphatomy.elysiumforge.solutions/api/ai/direct-presentation', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${entJson.bearerToken}`,
+          Origin: 'https://alphatomy.elysiumforge.solutions',
+        },
+        body: JSON.stringify({ topic: 'Coronary artery supply', stepCount: 3 }),
+      }),
+      envNoKey,
+    );
+    assert.equal(missingKeyRes.status, 503);
+
+    // 4. Configured Gemini key executes turn and settles D1 credits
+    const envWithKey = createBaseEnv(db, {
+      GEMINI_API_KEY: 'test_gemini_director_key',
+    });
+    globalThis.fetch = (async () =>
+      new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      title: 'Coronary Artery Territory',
+                      category: 'pathophysiology',
+                      region: 'Thorax',
+                      summary: '3D walkthrough of left coronary perfusion.',
+                      recommendedSex: 'male',
+                      steps: [
+                        {
+                          title: 'Thoracic Overview',
+                          durationSec: 8,
+                          captionText: 'Anterior view of thoracic viscera.',
+                          narrationText: 'Begin by locating the heart inside the mediastinum.',
+                          cameraView: 'front',
+                          visibleSystems: ['cardiovascular'],
+                          selectedStructureQueries: ['Heart'],
+                        },
+                      ],
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+          usageMetadata: {
+            promptTokenCount: 600,
+            candidatesTokenCount: 250,
+            totalTokenCount: 850,
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      )) as typeof fetch;
+
+    const dirRes = await handleEdgeRequest(
+      new Request('https://alphatomy.elysiumforge.solutions/api/ai/direct-presentation', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${entJson.bearerToken}`,
+          Origin: 'https://alphatomy.elysiumforge.solutions',
+        },
+        body: JSON.stringify({
+          topic: 'Coronary Artery Territory',
+          stepCount: 3,
+          anatomySex: 'male',
+        }),
+      }),
+      envWithKey,
+    );
+    assert.equal(dirRes.status, 200);
+    const dirJson = (await dirRes.json()) as {
+      ok: boolean;
+      draft: { title: string; steps: unknown[] };
+      usage: { creditsCharged: number };
+      account: { creditsRemaining: number; queriesUsed: number };
+    };
+    assert.equal(dirJson.ok, true);
+    assert.equal(dirJson.draft.title, 'Coronary Artery Territory');
+    assert.ok(dirJson.usage.creditsCharged >= 1200);
+    assert.equal(dirJson.account.creditsRemaining, 12_000 - dirJson.usage.creditsCharged);
+    assert.equal(dirJson.account.queriesUsed, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+    raw.close();
+  }
+});
+
+test('Worker entrypoint transparently decompresses /models/*.bin from .bin.gz static assets', async () => {
+  const { db, raw } = createMockD1Database();
+  try {
+    const rawMeshBytes = new Uint8Array([10, 20, 30, 40, 50, 60]);
+    const gzBytes = gzipSync(rawMeshBytes);
+
+    const env = createBaseEnv(db, {
+      ASSETS: {
+        async fetch(input) {
+          const reqUrl = new URL(typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url);
+          if (reqUrl.pathname === '/models/sample-part.bin.gz') {
+            return new Response(gzBytes, {
+              status: 200,
+              headers: { 'Content-Type': 'application/gzip' },
+            });
+          }
+          return new Response('Not Found', { status: 404 });
+        },
+      },
+    });
+
+    const res = await workerEntry.fetch(
+      new Request('https://alphatomy.elysiumforge.solutions/models/sample-part.bin'),
+      env,
+    );
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get('Content-Type'), 'application/octet-stream');
+    const returned = new Uint8Array(await res.arrayBuffer());
+    assert.deepEqual(Array.from(returned), Array.from(rawMeshBytes));
+  } finally {
+    raw.close();
+  }
+});

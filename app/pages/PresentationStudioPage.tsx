@@ -19,12 +19,16 @@ import {
   RotateCcw,
   SkipBack,
   SkipForward,
+  Sparkles,
   Square,
   Stethoscope,
   Trash2,
   Upload,
   Video,
+  Volume2,
+  VolumeX,
   XCircle,
+  Zap,
 } from 'lucide-react';
 import {
   useCallback,
@@ -36,6 +40,19 @@ import {
 } from 'react';
 import type { Atlas, SystemId, View } from '../anatomy';
 import { SYSTEMS } from '../anatomy';
+import {
+  getActiveConceptsForSex,
+  getActivePartsForSex,
+  loadFemaleAtlasManifest,
+  loadMaleEnhancementsManifest,
+  loadSharedEnhancementsManifest,
+  type AnatomySex,
+  type FemaleAtlasManifest,
+  type OverlayManifest,
+} from '../atlas-layers';
+import { inferRequiredSexFromQuery } from '../ai/navigator-contract';
+import { compileAiDraftToPresentation } from '../ai/presentation-director';
+import type { PublicQuotaSummary } from '../ai/quota';
 import { useStudy } from '../components/StudyContext';
 import { CLINICAL_CASES } from '../data/clinical-data';
 import { SURGICAL_ANATOMY_REGIONS } from '../data/surgical-anatomy';
@@ -68,11 +85,20 @@ import {
 import AnatomyScene from '../scene';
 import SpeakGuidanceButton from '../components/SpeakGuidanceButton';
 import type { StudyContextInput } from '../study-context-engine';
+import { speakGuidanceText, stopSpeechGuidance } from '../utils/speech-guidance';
+
+export interface AiDirectorIntent {
+  topic: string;
+  autoplay?: boolean;
+  record?: boolean;
+  seq: number;
+}
 
 interface Props {
   atlas: Atlas | null;
   atlasError?: string;
   initialPresentationIntent?: { id: string; seq: number } | null;
+  initialAiDirectorIntent?: AiDirectorIntent | null;
   onInspectConcept: (conceptId: string) => void;
   onOpenClinical?: () => void;
   onOpenStudyContext?: (input: StudyContextInput) => void;
@@ -103,10 +129,18 @@ function formatTime(totalSeconds: number): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
+const AI_DIRECTOR_PRESETS = [
+  'Coronary Artery Disease & Left Anterior Descending Territory',
+  'Female Pelvic Floor & Uterine Arterial Supply',
+  'Brachial Plexus & Axillary Neurovascular Bundle',
+  'Circle of Willis & Ischemic Stroke Territory',
+] as const;
+
 export default function PresentationStudioPage({
   atlas,
   atlasError,
   initialPresentationIntent,
+  initialAiDirectorIntent,
   onInspectConcept,
   onOpenClinical,
   onOpenStudyContext,
@@ -140,11 +174,19 @@ export default function PresentationStudioPage({
   const [activeStepIndex, setActiveStepIndex] = useState<number>(0);
   const [focusCounter, setFocusCounter] = useState<number>(1);
   const lastAppliedIntentSeqRef = useRef<number>(initialPresentationIntent?.seq ?? 0);
+  const lastAppliedDirectorSeqRef = useRef<number>(0);
 
-  // Playback state
+  // Sex layer state for AI-directed Male & Female anatomy lectures
+  const [anatomySex, setAnatomySex] = useState<AnatomySex>('male');
+  const [femaleManifest, setFemaleManifest] = useState<FemaleAtlasManifest | null>(null);
+  const [sharedManifest, setSharedManifest] = useState<OverlayManifest | null>(null);
+  const [maleManifest, setMaleManifest] = useState<OverlayManifest | null>(null);
+
+  // Playback & Auto-Narration state
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [playbackSpeed, setPlaybackSpeed] = useState<number>(1);
   const [stepElapsedSec, setStepElapsedSec] = useState<number>(0);
+  const [autoNarrate, setAutoNarrate] = useState<boolean>(false);
 
   // Scene loader state
   const [loadProgress, setLoadProgress] = useState<number>(0);
@@ -159,6 +201,17 @@ export default function PresentationStudioPage({
   const [selectedQuizOption, setSelectedQuizOption] = useState<number | null>(
     null,
   );
+
+  // AI Lecture Director state (bearer token stays strictly in React memory)
+  const [directorTopic, setDirectorTopic] = useState<string>('');
+  const [directorStepCount, setDirectorStepCount] = useState<number>(5);
+  const [directorTargetSex, setDirectorTargetSex] = useState<'auto' | AnatomySex>('auto');
+  const [directorGenerating, setDirectorGenerating] = useState<boolean>(false);
+  const [directorError, setDirectorError] = useState<string>('');
+  const [aiBearerToken, setAiBearerToken] = useState<string>('');
+  const [aiQuota, setAiQuota] = useState<PublicQuotaSummary | null>(null);
+  const [aiKeyConfigured, setAiKeyConfigured] = useState<boolean>(true);
+  const [aiDevPreviewEligible, setAiDevPreviewEligible] = useState<boolean>(false);
 
   // New annotation draft state
   const [newAnnLabel, setNewAnnLabel] = useState<string>('');
@@ -181,6 +234,8 @@ export default function PresentationStudioPage({
   const stageHostRef = useRef<HTMLDivElement>(null);
   const recorderRef = useRef<PresentationVideoRecorder | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const autoRecordStopRef = useRef<boolean>(false);
+  const wasPlayingRef = useRef<boolean>(false);
 
   const activePresentation = useMemo(
     () =>
@@ -231,12 +286,84 @@ export default function PresentationStudioPage({
     saveCustomPresentations(customPresentations);
   }, [customPresentations]);
 
-  // Cleanup recorder and media tracks on unmount
+  // Cleanup recorder, media tracks, and TTS on unmount
   useEffect(() => {
     return () => {
       recorderRef.current?.dispose();
+      stopSpeechGuidance();
     };
   }, []);
+
+  // Load overlay manifests so AI-directed lectures resolve shared, male, and female structures cleanly
+  useEffect(() => {
+    let active = true;
+    loadSharedEnhancementsManifest()
+      .then((m) => {
+        if (active) setSharedManifest(m);
+      })
+      .catch(() => {});
+    loadMaleEnhancementsManifest()
+      .then((m) => {
+        if (active) setMaleManifest(m);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (anatomySex !== 'female' || femaleManifest) return;
+    let active = true;
+    loadFemaleAtlasManifest()
+      .then((m) => {
+        if (active) setFemaleManifest(m);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [anatomySex, femaleManifest]);
+
+  const fetchAiEntitlement = useCallback(
+    async (tokenOverride?: string) => {
+      try {
+        const headers: Record<string, string> = {};
+        const tok = tokenOverride ?? aiBearerToken;
+        if (tok) headers.Authorization = `Bearer ${tok}`;
+        const res = await fetch('/api/ai/entitlement', { headers });
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          bearerToken?: string;
+          keyConfigured?: boolean;
+          devPreviewEligible?: boolean;
+          account?: PublicQuotaSummary;
+        };
+        if (data.bearerToken) setAiBearerToken(data.bearerToken);
+        if (typeof data.keyConfigured === 'boolean') setAiKeyConfigured(data.keyConfigured);
+        if (typeof data.devPreviewEligible === 'boolean') {
+          setAiDevPreviewEligible(data.devPreviewEligible);
+        }
+        if (data.account) setAiQuota(data.account);
+      } catch {
+        // Defer error reporting to interactive Director action
+      }
+    },
+    [aiBearerToken],
+  );
+
+  useEffect(() => {
+    void fetchAiEntitlement();
+  }, [fetchAiEntitlement]);
+
+  // Synchronized spoken voice narration during step playback
+  useEffect(() => {
+    if (isPlaying && autoNarrate && activeStep) {
+      speakGuidanceText(resolveStepNarration(activeStep));
+    } else if (!isPlaying || !autoNarrate) {
+      stopSpeechGuidance();
+    }
+  }, [isPlaying, autoNarrate, activeStep, safeStepIndex, activePresentationId]);
 
   // Reset quiz selection when changing step
   useEffect(() => {
@@ -321,10 +448,32 @@ export default function PresentationStudioPage({
     }
   }, [initialPresentationIntent, allPresentations, resetRecordingSession]);
 
+  const effectiveAtlas = useMemo<Atlas | null>(() => {
+    if (!atlas) return null;
+    const parts = getActivePartsForSex(atlas, femaleManifest, anatomySex, {
+      shared: sharedManifest,
+      male: maleManifest,
+    });
+    const concepts = getActiveConceptsForSex(atlas, femaleManifest, anatomySex, {
+      shared: sharedManifest,
+      male: maleManifest,
+    });
+    return {
+      ...atlas,
+      sex: anatomySex,
+      parts,
+      concepts,
+    };
+  }, [atlas, anatomySex, femaleManifest, sharedManifest, maleManifest]);
+
   const compiledSceneState = useMemo(() => {
-    if (!atlas || !activeStep) return null;
-    return compileStepToSceneState(activeStep, atlas, focusCounter);
-  }, [atlas, activeStep, focusCounter]);
+    if (!effectiveAtlas || !activeStep) return null;
+    const compiled = compileStepToSceneState(activeStep, effectiveAtlas, focusCounter);
+    return {
+      ...compiled,
+      anatomySex,
+    };
+  }, [effectiveAtlas, activeStep, focusCounter, anatomySex]);
 
   const selectPresentation = useCallback(
     (id: string) => {
@@ -624,8 +773,10 @@ export default function PresentationStudioPage({
   }, [recordingStatus]);
 
   const handleStopRecording = useCallback(async () => {
+    autoRecordStopRef.current = false;
     if (!recorderRef.current) return;
     setIsPlaying(false);
+    stopSpeechGuidance();
     try {
       const result = await recorderRef.current.stop();
       setRecordingStatus('stopped');
@@ -645,7 +796,273 @@ export default function PresentationStudioPage({
     }
   }, []);
 
+  // Automatically stop hands-free recording when automated Director playback completes the last step
+  useEffect(() => {
+    if (
+      wasPlayingRef.current &&
+      !isPlaying &&
+      autoRecordStopRef.current &&
+      recordingStatus === 'recording' &&
+      activeStep &&
+      safeStepIndex >= activePresentation.steps.length - 1 &&
+      stepElapsedSec >= activeStep.durationSec
+    ) {
+      autoRecordStopRef.current = false;
+      void handleStopRecording();
+    }
+    wasPlayingRef.current = isPlaying;
+  }, [
+    isPlaying,
+    recordingStatus,
+    activeStep,
+    safeStepIndex,
+    activePresentation.steps.length,
+    stepElapsedSec,
+    handleStopRecording,
+  ]);
+
+  const handleActivateDirectorPreviewPack = useCallback(async () => {
+    setDirectorError('');
+    try {
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'Anatomy360',
+      };
+      if (aiBearerToken) headers.Authorization = `Bearer ${aiBearerToken}`;
+      const res = await fetch('/api/ai/dev/activate-preview-pack', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ planId: 'student_monthly' }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        error?: string;
+        bearerToken?: string;
+        account?: PublicQuotaSummary;
+      };
+      if (data.bearerToken) setAiBearerToken(data.bearerToken);
+      if (data.account) setAiQuota(data.account);
+      if (!res.ok || !data.ok) {
+        setDirectorError(data.error ?? 'Could not activate AI preview quota.');
+      } else {
+        setStatusMessage('AI Director preview quota unlocked (250,000 credits).');
+      }
+    } catch {
+      setDirectorError('Could not unlock AI preview quota.');
+    }
+  }, [aiBearerToken]);
+
+  const handleGenerateAiLecture = useCallback(
+    async (
+      rawTopic: string,
+      options?: { autoplay?: boolean; autoRecord?: boolean },
+    ) => {
+      const topic = rawTopic.trim();
+      if (topic.length < 3 || directorGenerating) {
+        if (topic.length < 3) {
+          setDirectorError('Enter a clinical or anatomical topic (at least 3 characters).');
+        }
+        return;
+      }
+
+      setDirectorGenerating(true);
+      setDirectorError('');
+      setStatusMessage('');
+      setImportError('');
+      stopSpeechGuidance();
+      resetRecordingSession();
+
+      try {
+        const inferredSex =
+          directorTargetSex === 'auto'
+            ? inferRequiredSexFromQuery(topic) ?? anatomySex
+            : directorTargetSex;
+
+        let activeFemaleManifest = femaleManifest;
+        if (inferredSex === 'female' && !activeFemaleManifest) {
+          try {
+            activeFemaleManifest = await loadFemaleAtlasManifest();
+            setFemaleManifest(activeFemaleManifest);
+          } catch {
+            // Continue with available atlas concepts
+          }
+        }
+
+        // Build candidate FMA concepts for accurate mesh grounding
+        const sourceAtlas =
+          atlas && inferredSex === 'female' && activeFemaleManifest
+            ? {
+                ...atlas,
+                sex: 'female' as const,
+                parts: getActivePartsForSex(atlas, activeFemaleManifest, 'female', {
+                  shared: sharedManifest,
+                  male: maleManifest,
+                }),
+                concepts: getActiveConceptsForSex(atlas, activeFemaleManifest, 'female', {
+                  shared: sharedManifest,
+                  male: maleManifest,
+                }),
+              }
+            : effectiveAtlas ?? atlas;
+
+        const tokens = topic
+          .toLowerCase()
+          .split(/[^a-z0-9]+/)
+          .filter((t) => t.length >= 3);
+        const candidates = sourceAtlas
+          ? sourceAtlas.concepts
+              .filter((c) => c.elements.length > 0)
+              .map((c) => {
+                const hay = `${c.id} ${c.name}`.toLowerCase();
+                let score = 0;
+                for (const tk of tokens) {
+                  if (hay.includes(tk)) score += 3;
+                }
+                return { c, score };
+              })
+              .sort((a, b) => b.score - a.score)
+              .slice(0, 36)
+              .map(({ c }) => ({ id: c.id, name: c.name }))
+          : [];
+
+        const headers: Record<string, string> = {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'Anatomy360',
+        };
+        if (aiBearerToken) headers.Authorization = `Bearer ${aiBearerToken}`;
+
+        const res = await fetch('/api/ai/direct-presentation', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            topic,
+            stepCount: directorStepCount,
+            anatomySex: inferredSex,
+            candidateConcepts: candidates,
+          }),
+        });
+
+        const data = (await res.json()) as {
+          ok?: boolean;
+          error?: string;
+          bearerToken?: string;
+          account?: PublicQuotaSummary;
+          draft?: unknown;
+          usage?: { creditsCharged?: number };
+        };
+
+        if (data.bearerToken) setAiBearerToken(data.bearerToken);
+        if (data.account) setAiQuota(data.account);
+
+        if (!res.ok || !data.ok || !data.draft) {
+          setDirectorError(
+            data.error ?? `AI Lecture Director returned HTTP ${res.status}.`,
+          );
+          return;
+        }
+
+        const draftSex =
+          (data.draft as { recommendedSex?: string })?.recommendedSex === 'female' ||
+          inferRequiredSexFromQuery(topic) === 'female'
+            ? 'female'
+            : inferredSex;
+
+        let compileFemaleManifest = activeFemaleManifest;
+        if (draftSex === 'female' && !compileFemaleManifest) {
+          try {
+            compileFemaleManifest = await loadFemaleAtlasManifest();
+            setFemaleManifest(compileFemaleManifest);
+          } catch {
+            // Fallback gracefully
+          }
+        }
+
+        const compileAtlas = atlas
+          ? {
+              ...atlas,
+              sex: draftSex,
+              parts: getActivePartsForSex(atlas, compileFemaleManifest, draftSex, {
+                shared: sharedManifest,
+                male: maleManifest,
+              }),
+              concepts: getActiveConceptsForSex(atlas, compileFemaleManifest, draftSex, {
+                shared: sharedManifest,
+                male: maleManifest,
+              }),
+            }
+          : null;
+
+        const compiled = compileAiDraftToPresentation(data.draft, compileAtlas, {
+          femaleManifest: compileFemaleManifest,
+          requestedTopic: topic,
+          fallbackSex: draftSex,
+        });
+
+        setAnatomySex(compiled.recommendedSex);
+        setCustomPresentations((prev) => [compiled.presentation, ...prev]);
+        setActivePresentationId(compiled.presentation.id);
+        setActiveStepIndex(0);
+        setStepElapsedSec(0);
+        setSelectedQuizOption(null);
+        setMechanismOpen(Boolean(compiled.presentation.mechanismProfile));
+        setFocusCounter((c) => c + 1);
+        setStatusMessage(
+          `AI directed "${compiled.presentation.title}" (${compiled.presentation.steps.length} steps, ${compiled.resolvedConceptIds.length} verified FMA landmarks).`,
+        );
+
+        const shouldPlay = options?.autoplay ?? true;
+        const shouldRecord = Boolean(options?.autoRecord && recordingCap.supported);
+
+        if (shouldPlay) {
+          setAutoNarrate(true);
+          setIsPlaying(true);
+        }
+
+        if (shouldRecord) {
+          window.setTimeout(() => {
+            autoRecordStopRef.current = true;
+            void handleStartRecording();
+          }, 350);
+        }
+      } catch {
+        setDirectorError(
+          'Network error reaching Alphatomy AI Director. Please retry.',
+        );
+      } finally {
+        setDirectorGenerating(false);
+      }
+    },
+    [
+      aiBearerToken,
+      anatomySex,
+      atlas,
+      directorGenerating,
+      directorStepCount,
+      directorTargetSex,
+      effectiveAtlas,
+      femaleManifest,
+      handleStartRecording,
+      maleManifest,
+      recordingCap.supported,
+      resetRecordingSession,
+      sharedManifest,
+    ],
+  );
+
+  // Trigger AI Lecture Director automatically when launched from 3D Explorer
+  useEffect(() => {
+    if (!initialAiDirectorIntent) return;
+    if (initialAiDirectorIntent.seq === lastAppliedDirectorSeqRef.current) return;
+    lastAppliedDirectorSeqRef.current = initialAiDirectorIntent.seq;
+    setDirectorTopic(initialAiDirectorIntent.topic);
+    void handleGenerateAiLecture(initialAiDirectorIntent.topic, {
+      autoplay: initialAiDirectorIntent.autoplay ?? true,
+      autoRecord: Boolean(initialAiDirectorIntent.record),
+    });
+  }, [initialAiDirectorIntent, handleGenerateAiLecture]);
+
   const handleDiscardRecording = useCallback(() => {
+    autoRecordStopRef.current = false;
     recorderRef.current?.dispose();
     recorderRef.current = null;
     setRecordedVideo(null);
@@ -947,18 +1364,165 @@ export default function PresentationStudioPage({
 
           {/* Main Right Workspace */}
           <section className="flex flex-col gap-3 lg:col-span-9">
+            {/* Autonomous AI Lecture Director */}
+            <div
+              data-testid="ai-lecture-director"
+              className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-xs"
+            >
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex min-w-0 items-center gap-2">
+                  <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-teal-700 text-white">
+                    <Sparkles size={14} />
+                  </div>
+                  <div className="min-w-0">
+                    <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-900">
+                      AI Lecture &amp; Video Director
+                    </h2>
+                    <p className="text-[11px] text-slate-600">
+                      Describe any clinical topic or organ system to stage 3D camera moves, surgical peels, FMA callouts, voiceover &amp; video.
+                    </p>
+                  </div>
+                </div>
+                <div className="flex shrink-0 flex-wrap items-center gap-2 text-[11px] text-slate-600">
+                  {aiQuota && (
+                    <span className="font-medium text-slate-700">
+                      Credits: {aiQuota.creditsRemaining.toLocaleString()} remaining
+                    </span>
+                  )}
+                  {aiDevPreviewEligible && aiQuota && aiQuota.creditsRemaining < 4500 && (
+                    <button
+                      type="button"
+                      onClick={() => void handleActivateDirectorPreviewPack()}
+                      className="inline-flex items-center gap-1 rounded-md border border-teal-300 bg-teal-50 px-2 py-1 text-[11px] font-semibold text-teal-800 hover:bg-teal-100"
+                    >
+                      <Zap size={12} /> Unlock Preview Credits
+                    </button>
+                  )}
+                  <div className="inline-flex rounded-md border border-slate-300 bg-slate-50 p-0.5">
+                    {(['male', 'female'] as const).map((sexOpt) => (
+                      <button
+                        key={sexOpt}
+                        type="button"
+                        onClick={() => setAnatomySex(sexOpt)}
+                        className={`rounded px-2 py-0.5 text-[11px] font-semibold ${
+                          anatomySex === sexOpt
+                            ? 'bg-slate-900 text-white'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        {sexOpt === 'male' ? 'Male Atlas' : 'Female Atlas'}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {!aiKeyConfigured && (
+                <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs text-amber-950">
+                  Server-side Gemini API key is not configured in this preview environment; authoring tools, playback, and video recording remain fully usable offline.
+                </div>
+              )}
+
+              <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                <input
+                  type="text"
+                  data-testid="ai-director-topic-input"
+                  value={directorTopic}
+                  onChange={(e) => setDirectorTopic(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !directorGenerating) {
+                      void handleGenerateAiLecture(directorTopic, { autoplay: true });
+                    }
+                  }}
+                  placeholder="Enter any topic (e.g., Coronary Infarction, Pelvic Floor)…"
+                  className="min-w-[260px] flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-teal-600 focus:outline-none"
+                />
+                <select
+                  aria-label="Lecture step count"
+                  value={directorStepCount}
+                  onChange={(e) => setDirectorStepCount(Number(e.target.value))}
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-medium text-slate-800"
+                >
+                  <option value={3}>3 Steps (~27s)</option>
+                  <option value={5}>5 Steps (~45s)</option>
+                  <option value={7}>7 Steps (~63s)</option>
+                </select>
+                <select
+                  aria-label="Target anatomy sex"
+                  value={directorTargetSex}
+                  onChange={(e) =>
+                    setDirectorTargetSex(e.target.value as 'auto' | AnatomySex)
+                  }
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-medium text-slate-800"
+                >
+                  <option value="auto">Sex: Auto</option>
+                  <option value="male">Male Model</option>
+                  <option value="female">Female Model</option>
+                </select>
+                <button
+                  type="button"
+                  data-testid="ai-director-generate-btn"
+                  disabled={directorGenerating || !aiKeyConfigured}
+                  onClick={() =>
+                    void handleGenerateAiLecture(directorTopic, { autoplay: true })
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:bg-slate-300 disabled:text-slate-600"
+                >
+                  <Sparkles size={13} />
+                  {directorGenerating ? 'Directing 3D Deck…' : 'Direct & Play Lecture'}
+                </button>
+                <button
+                  type="button"
+                  data-testid="ai-director-record-btn"
+                  disabled={
+                    directorGenerating || !aiKeyConfigured || !recordingCap.supported
+                  }
+                  onClick={() =>
+                    void handleGenerateAiLecture(directorTopic, {
+                      autoplay: true,
+                      autoRecord: true,
+                    })
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-red-600 px-3 py-2 text-xs font-semibold text-white hover:bg-red-700 disabled:bg-slate-300 disabled:text-slate-600"
+                >
+                  <Video size={13} />
+                  Direct, Narrate &amp; Record
+                </button>
+              </div>
+
+              <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] font-medium text-slate-500">Presets:</span>
+                {AI_DIRECTOR_PRESETS.map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setDirectorTopic(preset)}
+                    className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] text-slate-700 hover:border-teal-400 hover:bg-teal-50 hover:text-teal-900"
+                  >
+                    {preset}
+                  </button>
+                ))}
+              </div>
+
+              {directorError && (
+                <div className="mt-2 rounded-lg border border-red-200 bg-red-50 px-3 py-1.5 text-xs text-red-800">
+                  {directorError}
+                </div>
+              )}
+            </div>
+
             {/* 3D Stage Container */}
             <div className="relative overflow-hidden rounded-xl border border-slate-200 bg-[#f4f6f8] shadow-xs">
               <div
                 ref={stageHostRef}
                 className="relative h-[440px] w-full sm:h-[500px]"
               >
-                {atlas && compiledSceneState ? (
+                {effectiveAtlas && compiledSceneState ? (
                   <AnatomyScene
-                    atlas={atlas}
+                    atlas={effectiveAtlas}
                     state={compiledSceneState}
                     onSelect={(partId) => {
-                      const part = atlas.parts.find((p) => p.id === partId);
+                      const part = effectiveAtlas.parts.find((p) => p.id === partId);
                       if (part?.conceptId) {
                         setStatusMessage(
                           `Selected 3D structure: ${part.name} (${part.conceptId})`,
@@ -1177,6 +1741,26 @@ export default function PresentationStudioPage({
                     <span className="ml-1 text-xs text-slate-500">
                       Total: {formatTime(totalDurationSec)}
                     </span>
+
+                    <button
+                      type="button"
+                      data-testid="studio-auto-narrate-toggle"
+                      onClick={() => {
+                        setAutoNarrate((prev) => {
+                          const next = !prev;
+                          if (!next) stopSpeechGuidance();
+                          return next;
+                        });
+                      }}
+                      className={`ml-1 inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
+                        autoNarrate
+                          ? 'border-teal-600 bg-teal-50 text-teal-900'
+                          : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      {autoNarrate ? <Volume2 size={13} /> : <VolumeX size={13} />}
+                      <span>Auto-Narrate</span>
+                    </button>
                   </div>
 
                   {/* Browser-Native Video Recording Controls */}

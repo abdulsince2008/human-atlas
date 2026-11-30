@@ -10,6 +10,7 @@ import {
   AI_MODEL_NAME,
   applyVerifiedPaymentToLedger,
   defaultBillingAdapter,
+  executeAiDirectorTurn,
   executeAiNavigationTurn,
   getOrCreateAccount,
   getPublicPlansCatalog,
@@ -381,13 +382,25 @@ async function startServer() {
           ? rawCtx.visibleSystems.filter((s): s is AiExplorerContext['visibleSystems'][number] => typeof s === 'string').slice(0, 15)
           : [],
         studyTrack: typeof rawCtx.studyTrack === 'string' ? rawCtx.studyTrack.slice(0, 60) : undefined,
+        activeSurgicalRegionId:
+          typeof rawCtx.activeSurgicalRegionId === 'string'
+            ? rawCtx.activeSurgicalRegionId.slice(0, 60)
+            : null,
+        surgicalLayerStep:
+          typeof rawCtx.surgicalLayerStep === 'number' && Number.isFinite(rawCtx.surgicalLayerStep)
+            ? Math.max(0, Math.min(4, Math.round(rawCtx.surgicalLayerStep)))
+            : undefined,
+        activeAnimationId:
+          typeof rawCtx.activeAnimationId === 'string'
+            ? rawCtx.activeAnimationId.slice(0, 60)
+            : null,
         candidateConcepts: Array.isArray(rawCtx.candidateConcepts)
           ? rawCtx.candidateConcepts
               .filter(
                 (c): c is { id: string; name: string } =>
                   Boolean(c && typeof c === 'object' && typeof (c as { id?: unknown }).id === 'string' && typeof (c as { name?: unknown }).name === 'string'),
               )
-              .slice(0, 20)
+              .slice(0, 24)
           : [],
       };
 
@@ -424,6 +437,76 @@ async function startServer() {
     } catch (error) {
       console.error('Failed to execute AI navigation turn:', error);
       res.status(500).json({ ok: false, code: 'AI_STORE_ERROR', error: 'Unable to process AI navigation request.' });
+    }
+  });
+
+  // Autonomous 3D Presentation & Narration Lecture Director
+  app.post('/api/ai/direct-presentation', verifySameOriginOrHeader, async (req, res) => {
+    try {
+      const resolved = await resolveAuthenticatedAccount(req);
+      if (resolved.shouldSetCookie) {
+        setSessionCookie(res, resolved.bearerToken);
+      }
+
+      const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+      const topic = typeof body.topic === 'string' ? body.topic.trim() : '';
+      if (topic.length < 3 || topic.length > 260) {
+        res.status(400).json({
+          ok: false,
+          code: 'INVALID_TOPIC',
+          error: 'Lecture topic must be between 3 and 260 characters.',
+        });
+        return;
+      }
+
+      const stepCount =
+        typeof body.stepCount === 'number' && Number.isFinite(body.stepCount)
+          ? Math.max(3, Math.min(7, Math.round(body.stepCount)))
+          : 5;
+
+      const candidateConcepts = Array.isArray(body.candidateConcepts)
+        ? body.candidateConcepts
+            .filter(
+              (c): c is { id: string; name: string } =>
+                Boolean(c && typeof c === 'object' && typeof (c as { id?: unknown }).id === 'string' && typeof (c as { name?: unknown }).name === 'string'),
+            )
+            .slice(0, 32)
+        : [];
+
+      const result = await executeAiDirectorTurn({
+        accountId: resolved.accountId,
+        request: {
+          topic,
+          stepCount,
+          anatomySex: body.anatomySex === 'female' ? 'female' : 'male',
+          difficultyLevel:
+            body.difficultyLevel === 'Foundational / Pre-Medical' ||
+            body.difficultyLevel === 'MBBS / Allied Health' ||
+            body.difficultyLevel === 'Advanced Regional'
+              ? body.difficultyLevel
+              : 'MBBS / Allied Health',
+          category:
+            body.category === 'anatomical' ||
+            body.category === 'pathophysiology' ||
+            body.category === 'surgical_education'
+              ? body.category
+              : undefined,
+          candidateConcepts,
+        },
+      });
+
+      res.status(result.status).json({
+        ok: result.ok,
+        bearerToken: resolved.bearerToken,
+        code: result.code,
+        error: result.error,
+        draft: result.draft,
+        usage: result.usage,
+        account: result.quota,
+      });
+    } catch (error) {
+      console.error('Failed to direct AI 3D presentation:', error);
+      res.status(500).json({ ok: false, code: 'AI_STORE_ERROR', error: 'Unable to generate AI 3D presentation.' });
     }
   });
 

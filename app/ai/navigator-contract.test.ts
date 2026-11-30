@@ -119,3 +119,64 @@ test('AI navigator response validation clamps numeric parameters and drops unkno
     label: undefined,
   });
 });
+
+test('AI navigator validates expanded operational actions (peel, color, animation, narration, presentation launch)', () => {
+  const normalized = validateAndNormalizeAiResponse({
+    reply: 'Performing layered coronary dissection and starting rigid animation.',
+    actions: [
+      { type: 'hide_structure', query: 'Sternum' },
+      {
+        type: 'color_structures',
+        clearExisting: true,
+        entries: [
+          { query: 'Heart', hex: '#F00' },
+          { query: 'Aorta', hex: 'javascript:alert(1)' },
+        ],
+      },
+      { type: 'surgical_dissection', regionId: 'heart-coronary', peeledLayerCount: 9 },
+      { type: 'surgical_dissection', regionId: 'invalid-region', peeledLayerCount: 1 },
+      { type: 'play_animation', animationId: 'thoracic-rib-elevation', playing: true, speed: 5 },
+      { type: 'play_animation', animationId: 'nonexistent-anim', playing: true },
+      { type: 'speak_narration', text: '  Observing anterior coronary blood supply. ' },
+      {
+        type: 'launch_presentation',
+        topic: 'Anterior Myocardial Infarction',
+        autoplay: true,
+        record: true,
+      },
+    ],
+  });
+
+  assert.equal(normalized.actions.length, 6);
+  assert.deepEqual(normalized.actions[0], { type: 'hide_structure', query: 'Sternum' });
+  assert.deepEqual(normalized.actions[1], {
+    type: 'color_structures',
+    clearExisting: true,
+    entries: [
+      { query: 'Heart', hex: '#ff0000' },
+      { query: 'Aorta', hex: '#ef4444' },
+    ],
+  });
+  assert.deepEqual(normalized.actions[2], {
+    type: 'surgical_dissection',
+    regionId: 'heart-coronary',
+    peeledLayerCount: 4,
+  });
+  assert.deepEqual(normalized.actions[3], {
+    type: 'play_animation',
+    animationId: 'thoracic-rib-elevation',
+    playing: true,
+    speed: 2,
+  });
+  assert.deepEqual(normalized.actions[4], {
+    type: 'speak_narration',
+    text: 'Observing anterior coronary blood supply.',
+  });
+  assert.deepEqual(normalized.actions[5], {
+    type: 'launch_presentation',
+    topic: 'Anterior Myocardial Infarction',
+    autoplay: true,
+    record: true,
+  });
+});
+

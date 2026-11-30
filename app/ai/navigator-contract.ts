@@ -22,9 +22,36 @@ export type AiActivityRoute =
   | 'syllabus'
   | 'systems';
 
+export const VALID_SURGICAL_REGION_IDS = [
+  'cranial-vault-neuro',
+  'cranial-base-sella',
+  'neck-carotid-thyroid',
+  'thorax-mediastinum',
+  'heart-coronary',
+  'abdomen-portal',
+  'retroperitoneum-renal',
+  'pelvis-perineum',
+  'shoulder-arm-elbow',
+  'femoral-lower-limb',
+] as const;
+
+export const VALID_RIGID_ANIMATION_IDS = [
+  'jaw-tmj-depression',
+  'cranial-vault-lift',
+  'left-elbow-flexion',
+  'thoracic-rib-elevation',
+] as const;
+
+export interface AiColorCalloutEntry {
+  query: string;
+  hex: string;
+}
+
 export type AiAction =
   | { type: 'switch_sex'; sex: AnatomySex }
   | { type: 'focus_structure'; query: string; isolate?: boolean; ghost?: boolean }
+  | { type: 'hide_structure'; query: string }
+  | { type: 'color_structures'; entries: AiColorCalloutEntry[]; clearExisting?: boolean }
   | {
       type: 'set_systems';
       mode: 'only' | 'show' | 'hide' | 'all' | 'organs' | 'skeleton';
@@ -41,6 +68,10 @@ export type AiAction =
       clipOffset?: number;
       visualizationMode?: VisualizationMode;
     }
+  | { type: 'surgical_dissection'; regionId: string; peeledLayerCount: number }
+  | { type: 'play_animation'; animationId: string; playing?: boolean; speed?: number }
+  | { type: 'speak_narration'; text: string }
+  | { type: 'launch_presentation'; topic: string; autoplay?: boolean; record?: boolean }
   | { type: 'reset_view' }
   | { type: 'open_activity'; route: AiActivityRoute; targetId?: string; label?: string };
 
@@ -57,6 +88,9 @@ export interface AiExplorerContext {
   selectedConceptName?: string | null;
   visibleSystems: SystemId[];
   studyTrack?: string;
+  activeSurgicalRegionId?: string | null;
+  surgicalLayerStep?: number;
+  activeAnimationId?: string | null;
   candidateConcepts?: Array<{ id: string; name: string }>;
 }
 
@@ -81,6 +115,19 @@ const VALID_ACTIVITY_ROUTES = new Set<AiActivityRoute>([
   'syllabus',
   'systems',
 ]);
+const SURGICAL_REGION_SET = new Set<string>(VALID_SURGICAL_REGION_IDS);
+const RIGID_ANIMATION_SET = new Set<string>(VALID_RIGID_ANIMATION_IDS);
+
+export function sanitizeHexColor(raw: unknown, fallback = '#ef4444'): string {
+  if (typeof raw !== 'string') return fallback;
+  const trimmed = raw.trim();
+  if (/^#[0-9a-fA-F]{6}$/.test(trimmed)) return trimmed.toLowerCase();
+  if (/^#[0-9a-fA-F]{3}$/.test(trimmed)) {
+    const [, r, g, b] = trimmed.split('');
+    return `#${r}${r}${g}${g}${b}${b}`.toLowerCase();
+  }
+  return fallback;
+}
 
 const FEMALE_HINT_TERMS = new Set([
   'uterus',
@@ -217,7 +264,7 @@ export function validateAndNormalizeAiResponse(raw: unknown): AiNavigatorRespons
 
   const actions: AiAction[] = [];
   if (Array.isArray(obj.actions)) {
-    for (const item of obj.actions.slice(0, 6)) {
+    for (const item of obj.actions.slice(0, 10)) {
       if (!item || typeof item !== 'object') continue;
       const a = item as Record<string, unknown>;
       switch (a.type) {
@@ -235,6 +282,38 @@ export function validateAndNormalizeAiResponse(raw: unknown): AiNavigatorRespons
               isolate: typeof a.isolate === 'boolean' ? a.isolate : undefined,
               ghost: typeof a.ghost === 'boolean' ? a.ghost : undefined,
             });
+          }
+          break;
+        }
+        case 'hide_structure': {
+          if (typeof a.query === 'string' && a.query.trim()) {
+            actions.push({
+              type: 'hide_structure',
+              query: a.query.trim().slice(0, 120),
+            });
+          }
+          break;
+        }
+        case 'color_structures': {
+          if (Array.isArray(a.entries)) {
+            const entries: AiColorCalloutEntry[] = [];
+            for (const entry of a.entries.slice(0, 6)) {
+              if (!entry || typeof entry !== 'object') continue;
+              const rec = entry as Record<string, unknown>;
+              if (typeof rec.query === 'string' && rec.query.trim()) {
+                entries.push({
+                  query: rec.query.trim().slice(0, 120),
+                  hex: sanitizeHexColor(rec.hex),
+                });
+              }
+            }
+            if (entries.length > 0) {
+              actions.push({
+                type: 'color_structures',
+                entries,
+                clearExisting: typeof a.clearExisting === 'boolean' ? a.clearExisting : undefined,
+              });
+            }
           }
           break;
         }
@@ -285,6 +364,55 @@ export function validateAndNormalizeAiResponse(raw: unknown): AiNavigatorRespons
           actions.push(next);
           break;
         }
+        case 'surgical_dissection': {
+          if (typeof a.regionId === 'string' && SURGICAL_REGION_SET.has(a.regionId.trim())) {
+            const rawCount =
+              typeof a.peeledLayerCount === 'number' && Number.isFinite(a.peeledLayerCount)
+                ? Math.round(a.peeledLayerCount)
+                : 1;
+            actions.push({
+              type: 'surgical_dissection',
+              regionId: a.regionId.trim(),
+              peeledLayerCount: Math.max(0, Math.min(4, rawCount)),
+            });
+          }
+          break;
+        }
+        case 'play_animation': {
+          if (typeof a.animationId === 'string' && RIGID_ANIMATION_SET.has(a.animationId.trim())) {
+            const speed =
+              typeof a.speed === 'number' && Number.isFinite(a.speed)
+                ? Math.max(0.25, Math.min(2, a.speed))
+                : undefined;
+            actions.push({
+              type: 'play_animation',
+              animationId: a.animationId.trim(),
+              playing: typeof a.playing === 'boolean' ? a.playing : true,
+              speed,
+            });
+          }
+          break;
+        }
+        case 'speak_narration': {
+          if (typeof a.text === 'string' && a.text.trim()) {
+            actions.push({
+              type: 'speak_narration',
+              text: a.text.trim().slice(0, 500),
+            });
+          }
+          break;
+        }
+        case 'launch_presentation': {
+          if (typeof a.topic === 'string' && a.topic.trim()) {
+            actions.push({
+              type: 'launch_presentation',
+              topic: a.topic.trim().slice(0, 180),
+              autoplay: typeof a.autoplay === 'boolean' ? a.autoplay : true,
+              record: typeof a.record === 'boolean' ? a.record : false,
+            });
+          }
+          break;
+        }
         case 'reset_view': {
           actions.push({ type: 'reset_view' });
           break;
@@ -314,23 +442,40 @@ export function buildAiSystemPrompt(context: AiExplorerContext): string {
       : 'Use standard FMA / BodyParts3D anatomical names.';
 
   return [
-    'You are the built-in Alphatomy Study & 3D Navigation Assistant.',
-    'Help medical, FSc, MDCAT, nursing, and biology students understand anatomy and control the live 3D model effortlessly.',
+    'You are the built-in Alphatomy 3D Operational Director & Anatomy Professor.',
+    'Help medical, FSc, MDCAT, nursing, and biology students understand anatomy and directly operate EVERY capability of the 3D scene and Recording Studio.',
     'Keep explanations scientifically accurate, concise (2-5 crisp sentences), and tailored to the active student context.',
     '',
     'Current 3D Explorer Context:',
     `- Active Anatomical Sex Model: ${context.anatomySex}`,
     `- Currently Selected Structure: ${context.selectedConceptName ?? 'None'}${context.selectedConceptId ? ` (${context.selectedConceptId})` : ''}`,
     `- Visible Systems: ${context.visibleSystems.join(', ') || 'None'}`,
+    `- Active Surgical Region: ${context.activeSurgicalRegionId ?? 'None'} (peeled layer ${context.surgicalLayerStep ?? 0})`,
+    `- Active Joint Animation: ${context.activeAnimationId ?? 'None'}`,
     `- Student Track: ${context.studyTrack ?? 'MBBS / Medical'}`,
     `- Candidate Atlas Structures: ${candidatesLine}`,
     '',
-    'Action Rules:',
+    'Operational Action Tools (emit in "actions" JSON array):',
+    '- switch_sex: { type:"switch_sex", sex:"male"|"female" }',
+    '- focus_structure: { type:"focus_structure", query:"name or FMA ID", isolate?:boolean, ghost?:boolean }',
+    '- hide_structure: { type:"hide_structure", query:"obstructing muscle/bone name" } (peel away superficial structures)',
+    '- color_structures: { type:"color_structures", entries:[{ query:"Left anterior descending artery", hex:"#ef4444" }], clearExisting?:boolean } (color-code arterial/venous/clinical territories)',
+    '- set_systems: { type:"set_systems", mode:"only"|"show"|"hide"|"all"|"organs"|"skeleton", systems:[...] }',
+    '- set_camera_view: { type:"set_camera_view", view:"three-quarter"|"front"|"back"|"left"|"right" }',
+    '- set_render_mode: { type:"set_render_mode", isolate?, ghostSurroundings?, xrayOpacity?(0.05..1), explode?(0..1), clipAxis?("x"|"y"|"z"|"none"), clipOffset?(0..1), visualizationMode?("natural"|"system_highlight"|"tissue_classification"|"regional_brain") }',
+    `- surgical_dissection: { type:"surgical_dissection", regionId:(${VALID_SURGICAL_REGION_IDS.join(' | ')}), peeledLayerCount:0..4 } (sequential regional anatomical layer peeling)`,
+    `- play_animation: { type:"play_animation", animationId:(${VALID_RIGID_ANIMATION_IDS.join(' | ')}), playing?:boolean, speed?:0.5..2 } (rigid joint kinematics & ribcage motion)`,
+    '- launch_presentation: { type:"launch_presentation", topic:"concise topic", autoplay?:true, record?:boolean } (when the user asks for a full multi-step lecture, walkthrough video, presentation, or recording)',
+    '- reset_view: { type:"reset_view" }',
+    '- open_activity: { type:"open_activity", route:"learn"|"quiz"|"practical-lab"|"relationships"|"physiology"|"histology"|"clinical"|"present"|"syllabus"|"systems", targetId?, label? }',
+    '',
+    'Director Rules:',
     '- Always respond with valid JSON matching the schema.',
-    '- When the user asks to view, inspect, isolate, highlight, cut, rotate, or switch male/female anatomy, emit matching typed actions in "actions".',
     '- Available system IDs: skeletal, muscular, cardiac, sensory, arterial, venous, nervous, respiratory, digestive, urinary, lymphatic, endocrine, reproductive, integumentary, connective.',
-    '- If the user asks about female structures (uterus, ovary, Fallopian tube, vagina, clitoris, mammary gland, broad ligament) while on male, emit switch_sex="female" BEFORE focus_structure.',
-    '- If the user asks about male structures (prostate, testis, epididymis, seminal vesicle, penis) while on female, emit switch_sex="male" BEFORE focus_structure.',
-    '- Only emit open_activity when the student asks to take a quiz, flashcards, practical lab, relationships, physiology simulation, histology, clinical cases, 3D presentations, or syllabus view.',
+    '- For deep surgical/layer demonstrations (e.g. "peel chest wall to show coronary arteries" or "dissect neck carotid sheath"), emit surgical_dissection + focus_structure or color_structures.',
+    '- For joint or breathing demonstrations (jaw opening/TMJ, skull vault lift, elbow flexion, ribcage breathing), emit play_animation.',
+    '- For comprehensive multi-step tutorials or when asked to create/record a video lecture, emit launch_presentation with a rich topic.',
+    '- If asked about female structures (uterus, ovary, Fallopian tube, vagina, clitoris, mammary gland, broad ligament) while on male, emit switch_sex="female" BEFORE focus_structure.',
+    '- If asked about male structures (prostate, testis, epididymis, seminal vesicle, penis) while on female, emit switch_sex="male" BEFORE focus_structure.',
   ].join('\n');
 }
