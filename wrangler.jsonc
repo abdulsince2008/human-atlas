@@ -1,8 +1,9 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "alphatomy",
+  "name": "human-atlas",
   "main": "worker/index.ts",
   "compatibility_date": "2026-01-01",
+  "keep_vars": true,
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",
@@ -13,6 +14,7 @@
     {
       "binding": "DB",
       "database_name": "alphatomy-db",
+      "database_id": "cb2b12e9-b9c8-4fe7-8458-e76d4dddb519",
       "migrations_dir": "migrations"
     }
   ],
