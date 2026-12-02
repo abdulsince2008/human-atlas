@@ -12,20 +12,21 @@ concurrency:
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: 27634941343577f4de6eafce3dcbb6d1
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Verify Cloudflare API token secret
-        env:
-          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
-          if [ -z "$CF_TOKEN" ]; then
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
             echo "::error::Missing CLOUDFLARE_API_TOKEN repository secret. Add it in GitHub: Settings -> Secrets and variables -> Actions."
             exit 1
           fi
 
-      - name: Setup Node.js 22 (matches package.json engines >=22.13.0)
+      - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -33,17 +34,24 @@ jobs:
       - name: Install dependencies
         run: |
           if [ -f package-lock.json ]; then
-            npm ci --no-audit --no-fund || (echo "Stale package-lock.json detected; refreshing dependencies with npm install..." && rm -f package-lock.json && npm install --no-audit --no-fund)
+            npm ci --no-audit --no-fund || (echo "::warning::Stale lockfile; falling back to npm install" && rm -f package-lock.json && npm install --no-audit --no-fund)
           else
             npm install --no-audit --no-fund
           fi
 
-      - name: Build Alphatomy static assets for Cloudflare
+      - name: Build Alphatomy static assets
         run: npm run build:cf
 
-      - name: Deploy to existing production Worker (human-atlas)
-        uses: cloudflare/wrangler-action@v3
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          wranglerVersion: '4'
-          command: deploy --name human-atlas
+      - name: Show resolved Wrangler config
+        run: |
+          npx --yes wrangler@4 --version
+          echo "===== wrangler config ====="
+          cat wrangler.jsonc 2>/dev/null || cat wrangler.json 2>/dev/null || cat wrangler.toml 2>/dev/null || echo "NO WRANGLER CONFIG FOUND"
+          echo "===== dry run ====="
+          npx --yes wrangler@4 deploy --dry-run --outdir=.wrangler-dryrun
+          rm -rf .wrangler-dryrun
+
+      - name: Deploy to production Worker
+        run: |
+          set -o pipefail
+          npx --yes wrangler@4 deploy --name human-atlas 2>&1 | tee deploy-output.log
