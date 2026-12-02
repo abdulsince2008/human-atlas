@@ -54,4 +54,16 @@ jobs:
       - name: Deploy to production Worker
         run: |
           set -o pipefail
-          npx --yes wrangler@4 deploy --name human-atlas 2>&1 | tee deploy-output.log
+          npx --yes wrangler@4 deploy 2>&1 | tee deploy-output.log
+
+      - name: Publish deploy log on failure
+        if: failure()
+        run: |
+          echo "### Wrangler Deploy Output" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          if [ -f deploy-output.log ]; then
+            tail -n 80 deploy-output.log >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "deploy-output.log was not created." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
