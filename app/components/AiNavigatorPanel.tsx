@@ -25,9 +25,14 @@ import type {
   PublicQuotaSummary,
   SubscriptionPlanId,
 } from '../ai/quota';
+import {
+  CURATED_DEMO_VISUAL_LESSONS,
+  type AiVisualTeachingSpec,
+} from '../ai/visual-diagram';
 import type { AnatomySex } from '../female-atlas';
 import { speakGuidanceText, stopSpeechGuidance } from '../utils/speech-guidance';
 import { Button } from '@/components/ui/button';
+import AiVisualBoard from './AiVisualBoard';
 
 interface ChatTurn {
   id: string;
@@ -38,6 +43,7 @@ interface ChatTurn {
   appliedActions?: string[];
   followUps?: string[];
   creditsCharged?: number;
+  visualTeachingSpec?: AiVisualTeachingSpec;
 }
 
 interface Props {
@@ -81,6 +87,12 @@ export default function AiNavigatorPanel({
   const [turns, setTurns] = useState<ChatTurn[]>([]);
   const [sending, setSending] = useState(false);
   const [autoSpeak, setAutoSpeak] = useState(false);
+  const [sampleBoardId, setSampleBoardId] = useState<string>(CURATED_DEMO_VISUAL_LESSONS[0].id);
+  const [showSampleBoard, setShowSampleBoard] = useState<boolean>(false);
+  const [expandedVisualSpec, setExpandedVisualSpec] = useState<{
+    spec: AiVisualTeachingSpec;
+    query?: string;
+  } | null>(null);
 
   // Kept strictly in React memory (never persisted to localStorage/sessionStorage)
   const [bearerToken, setBearerToken] = useState<string>('');
@@ -302,6 +314,7 @@ export default function AiNavigatorPanel({
           appliedActions,
           followUps: data.payload!.followUpSuggestions,
           creditsCharged: data.usage?.creditsCharged,
+          visualTeachingSpec: data.payload!.visualTeachingSpec,
         },
       ]);
     } catch {
@@ -513,23 +526,86 @@ export default function AiNavigatorPanel({
           <div className="ai-messages-scroll">
             {turns.length === 0 ? (
               <div className="ai-empty-state">
-                <p>
-                  Ask anything or command the 3D scene directly: isolate organs, switch Male/Female
-                  anatomy, slice cross-sections, or jump to quizzes and clinical walkthroughs.
-                </p>
-                <div className="ai-starter-list">
-                  {starterPrompts.map((p) => (
+                {!showSampleBoard && (
+                  <>
+                    <p>
+                      Ask anything or command the 3D scene directly: isolate organs, switch Male/Female
+                      anatomy, slice cross-sections, or jump to quizzes and clinical walkthroughs.
+                    </p>
+                    <div className="ai-starter-list">
+                      {starterPrompts.map((p) => (
+                        <button
+                          key={p}
+                          type="button"
+                          className="ai-starter-btn"
+                          onClick={() => void sendPrompt(p)}
+                          disabled={sending}
+                        >
+                          <Zap size={13} />
+                          <span>{p}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                )}
+
+                <div className={showSampleBoard ? 'pt-0.5' : 'mt-3 border-t border-slate-200 pt-3'}>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-slate-700">
+                      Interactive Visual Diagram Preview
+                    </span>
                     <button
-                      key={p}
                       type="button"
-                      className="ai-starter-btn"
-                      onClick={() => void sendPrompt(p)}
-                      disabled={sending}
+                      data-testid="toggle-sample-diagram-btn"
+                      onClick={() => setShowSampleBoard((v) => !v)}
+                      className="rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-teal-800 hover:bg-teal-50"
                     >
-                      <Zap size={13} />
-                      <span>{p}</span>
+                      {showSampleBoard ? 'Back to Prompts' : 'Open Diagram Board'}
                     </button>
-                  ))}
+                  </div>
+                  {showSampleBoard && (
+                    <div className="mt-2.5 space-y-2">
+                      <div className="flex flex-wrap gap-1">
+                        {CURATED_DEMO_VISUAL_LESSONS.map((preset) => (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            onClick={() => setSampleBoardId(preset.id)}
+                            className={`rounded border px-2 py-1 text-[10px] font-medium ${
+                              sampleBoardId === preset.id
+                                ? 'border-teal-800 bg-teal-800 text-white'
+                                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                            }`}
+                          >
+                            {preset.label}
+                          </button>
+                        ))}
+                      </div>
+                      {(() => {
+                        const activePreset =
+                          CURATED_DEMO_VISUAL_LESSONS.find((p) => p.id === sampleBoardId) ??
+                          CURATED_DEMO_VISUAL_LESSONS[0];
+                        return (
+                          <AiVisualBoard
+                            spec={activePreset.spec}
+                            selectedConceptId={selectedConcept?.id}
+                            compact
+                            onFocusConceptQuery={(q) => {
+                              void onExecuteActions([
+                                { type: 'focus_structure', query: q, isolate: false },
+                              ]);
+                            }}
+                            onOpenModal={() =>
+                              setExpandedVisualSpec({
+                                spec: activePreset.spec,
+                                query: activePreset.label,
+                              })
+                            }
+                          />
+                        );
+                      })()}
+                    </div>
+                  )}
                 </div>
               </div>
             ) : (
@@ -544,6 +620,27 @@ export default function AiNavigatorPanel({
                           {act}
                         </span>
                       ))}
+                    </div>
+                  )}
+                  {turn.visualTeachingSpec && (
+                    <div className="mt-2.5">
+                      <AiVisualBoard
+                        spec={turn.visualTeachingSpec}
+                        contextQuery={turn.promptTopic}
+                        selectedConceptId={selectedConcept?.id}
+                        compact
+                        onFocusConceptQuery={(q) => {
+                          void onExecuteActions([
+                            { type: 'focus_structure', query: q, isolate: false },
+                          ]);
+                        }}
+                        onOpenModal={() =>
+                          setExpandedVisualSpec({
+                            spec: turn.visualTeachingSpec!,
+                            query: turn.promptTopic,
+                          })
+                        }
+                      />
                     </div>
                   )}
                   {turn.studyTip && (
@@ -723,6 +820,39 @@ export default function AiNavigatorPanel({
               <RotateCcw size={13} />
               Refresh server quota
             </button>
+          </div>
+        </div>
+      )}
+
+      {expandedVisualSpec && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Expanded Visual Teaching Board"
+        >
+          <div className="max-h-[90vh] w-full max-w-4xl overflow-y-auto rounded-2xl border border-slate-200 bg-slate-50 p-4 shadow-2xl">
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <strong className="text-sm font-semibold text-slate-900">
+                Interactive Teaching Diagram &amp; Microanatomy Correlation
+              </strong>
+              <button
+                type="button"
+                onClick={() => setExpandedVisualSpec(null)}
+                className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
+              >
+                <X size={14} /> Close
+              </button>
+            </div>
+            <AiVisualBoard
+              spec={expandedVisualSpec.spec}
+              contextQuery={expandedVisualSpec.query}
+              selectedConceptId={selectedConcept?.id}
+              onFocusConceptQuery={(q) => {
+                void onExecuteActions([{ type: 'focus_structure', query: q, isolate: false }]);
+                setExpandedVisualSpec(null);
+              }}
+            />
           </div>
         </div>
       )}

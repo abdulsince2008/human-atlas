@@ -180,3 +180,26 @@ test('AI navigator validates expanded operational actions (peel, color, animatio
   });
 });
 
+test('AI navigator validates structured visualTeachingSpec diagrams alongside 3D actions', () => {
+  const normalized = validateAndNormalizeAiResponse({
+    reply: 'Tracing the left coronary perfusion cascade.',
+    actions: [{ type: 'focus_structure', query: 'Heart', isolate: true }],
+    followUpSuggestions: ['Show RCA comparison'],
+    visualTeachingSpec: {
+      diagramType: 'mechanism_cascade',
+      title: 'LAD Perfusion & Ischemia',
+      nodes: [
+        { id: 'n1', label: 'Ascending Aorta', role: 'origin', conceptQuery: 'FMA3736' },
+        { id: 'n2', label: 'Heart Ventricles', role: 'clinical', conceptQuery: 'FMA7088' },
+      ],
+      edges: [{ fromId: 'n1', toId: 'n2', relation: 'coronary supply' }],
+    },
+  });
+
+  assert.ok(normalized.visualTeachingSpec);
+  assert.equal(normalized.visualTeachingSpec?.diagramType, 'mechanism_cascade');
+  assert.equal(normalized.visualTeachingSpec?.nodes.length, 2);
+  assert.equal(normalized.visualTeachingSpec?.edges[0].relation, 'coronary supply');
+});
+
+

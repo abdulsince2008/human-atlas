@@ -50,9 +50,14 @@ import {
   type FemaleAtlasManifest,
   type OverlayManifest,
 } from '../atlas-layers';
-import { inferRequiredSexFromQuery } from '../ai/navigator-contract';
+import { inferRequiredSexFromQuery, resolveConceptForAiQuery } from '../ai/navigator-contract';
 import { compileAiDraftToPresentation } from '../ai/presentation-director';
 import type { PublicQuotaSummary } from '../ai/quota';
+import {
+  CURATED_DEMO_VISUAL_LESSONS,
+  type AiVisualTeachingSpec,
+} from '../ai/visual-diagram';
+import AiVisualBoard from '../components/AiVisualBoard';
 import { useStudy } from '../components/StudyContext';
 import { CLINICAL_CASES } from '../data/clinical-data';
 import { SURGICAL_ANATOMY_REGIONS } from '../data/surgical-anatomy';
@@ -466,14 +471,40 @@ export default function PresentationStudioPage({
     };
   }, [atlas, anatomySex, femaleManifest, sharedManifest, maleManifest]);
 
+  const [visualFocusConceptId, setVisualFocusConceptId] = useState<string | null>(null);
+
   const compiledSceneState = useMemo(() => {
     if (!effectiveAtlas || !activeStep) return null;
-    const compiled = compileStepToSceneState(activeStep, effectiveAtlas, focusCounter);
+    const stepForScene = visualFocusConceptId
+      ? {
+          ...activeStep,
+          scene: {
+            ...activeStep.scene,
+            selectedConceptIds: [visualFocusConceptId],
+          },
+        }
+      : activeStep;
+    const compiled = compileStepToSceneState(stepForScene, effectiveAtlas, focusCounter);
     return {
       ...compiled,
       anatomySex,
     };
-  }, [effectiveAtlas, activeStep, focusCounter, anatomySex]);
+  }, [effectiveAtlas, activeStep, focusCounter, anatomySex, visualFocusConceptId]);
+
+  const activeVisualSpec: AiVisualTeachingSpec | null = useMemo(() => {
+    if (activeStep?.visualDiagram) return activeStep.visualDiagram;
+    const titleLower = activePresentation.title.toLowerCase();
+    if (titleLower.includes('coronary') || titleLower.includes('heart') || titleLower.includes('cardiac')) {
+      return CURATED_DEMO_VISUAL_LESSONS[0].spec;
+    }
+    if (titleLower.includes('pituitary') || titleLower.includes('optic') || titleLower.includes('brain') || titleLower.includes('neuro')) {
+      return CURATED_DEMO_VISUAL_LESSONS[1].spec;
+    }
+    if (titleLower.includes('renal') || titleLower.includes('kidney')) {
+      return CURATED_DEMO_VISUAL_LESSONS[2].spec;
+    }
+    return null;
+  }, [activeStep, activePresentation.title]);
 
   const selectPresentation = useCallback(
     (id: string) => {
@@ -483,6 +514,7 @@ export default function PresentationStudioPage({
       setStepElapsedSec(0);
       setIsPlaying(false);
       setSelectedQuizOption(null);
+      setVisualFocusConceptId(null);
       setMechanismOpen(false);
       setFocusCounter((c) => c + 1);
       setStatusMessage('');
@@ -501,6 +533,7 @@ export default function PresentationStudioPage({
     setActiveStepIndex(index);
     setStepElapsedSec(0);
     setSelectedQuizOption(null);
+    setVisualFocusConceptId(null);
     setFocusCounter((c) => c + 1);
   }, []);
 
@@ -508,6 +541,7 @@ export default function PresentationStudioPage({
     setActiveStepIndex(0);
     setStepElapsedSec(0);
     setSelectedQuizOption(null);
+    setVisualFocusConceptId(null);
     setFocusCounter((c) => c + 1);
     setIsPlaying(true);
   }, []);
@@ -1992,6 +2026,23 @@ export default function PresentationStudioPage({
                   </div>
                 )}
               </div>
+            )}
+
+            {/* Interactive Visual Diagram, Flowcharts & Microanatomy Plates */}
+            {activeVisualSpec && (
+              <AiVisualBoard
+                spec={activeVisualSpec}
+                contextQuery={`${activePresentation.title} ${activeStep?.title ?? ''}`}
+                selectedConceptId={visualFocusConceptId ?? activeStep?.scene.selectedConceptIds[0]}
+                onFocusConceptQuery={(q) => {
+                  const hit = resolveConceptForAiQuery(q, effectiveAtlas, femaleManifest);
+                  if (hit) {
+                    setVisualFocusConceptId(hit.concept.id);
+                    setFocusCounter((c) => c + 1);
+                    setStatusMessage(`Focused diagram landmark in 3D: ${hit.concept.name}`);
+                  }
+                }}
+              />
             )}
 
             {/* Embedded Assessment Check (when present on active step) */}

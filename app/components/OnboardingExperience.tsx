@@ -17,6 +17,7 @@ import SpeakGuidanceButton from './SpeakGuidanceButton';
 interface Props {
   onNavigate: (route: AppRoute) => void;
   onStartGuidedStudy?: () => void;
+  onClose?: () => void;
 }
 
 const ROLE_OPTIONS: {
@@ -45,7 +46,7 @@ const ROLE_OPTIONS: {
   },
 ];
 
-export default function OnboardingExperience({ onNavigate, onStartGuidedStudy }: Props) {
+export default function OnboardingExperience({ onNavigate, onStartGuidedStudy, onClose }: Props) {
   const { state, setAudienceAndTrack, dismissOnboarding } = useStudy();
   const [selectedRole, setSelectedRole] = useState<AudienceRole>(state.audienceRole);
   const [selectedTrackId, setSelectedTrackId] = useState<EducationTrackId>(
@@ -67,6 +68,7 @@ export default function OnboardingExperience({ onNavigate, onStartGuidedStudy }:
         trackSelected: true,
         dismissBanner: true,
       });
+      onClose?.();
       onNavigate('educator');
       return;
     }
@@ -81,6 +83,7 @@ export default function OnboardingExperience({ onNavigate, onStartGuidedStudy }:
         trackSelected: false,
         dismissBanner: true,
       });
+      onClose?.();
       return;
     }
   };
@@ -97,6 +100,7 @@ export default function OnboardingExperience({ onNavigate, onStartGuidedStudy }:
       trackSelected: true,
       dismissBanner: true,
     });
+    onClose?.();
     if (selectedTrackId === 'school_foundations' && onStartGuidedStudy) {
       onStartGuidedStudy();
     }
@@ -122,7 +126,10 @@ export default function OnboardingExperience({ onNavigate, onStartGuidedStudy }:
           <button
             type="button"
             className="a360-btn-secondary"
-            onClick={() => dismissOnboarding(true)}
+            onClick={() => {
+              dismissOnboarding(true);
+              onClose?.();
+            }}
           >
             Skip for now
           </button>

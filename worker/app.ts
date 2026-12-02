@@ -138,6 +138,79 @@ const AI_NAVIGATOR_REST_SCHEMA = {
         required: ['type'],
       },
     },
+    visualTeachingSpec: {
+      type: 'OBJECT',
+      description:
+        'Optional interactive teaching diagram, cascade flowchart, comparison matrix, and checkpoint question accompanying the explanation.',
+      properties: {
+        diagramType: {
+          type: 'STRING',
+          description: 'pathway_flow, layered_hierarchy, comparison_matrix, or mechanism_cascade',
+        },
+        title: { type: 'STRING' },
+        subtitle: { type: 'STRING' },
+        nodes: {
+          type: 'ARRAY',
+          items: {
+            type: 'OBJECT',
+            properties: {
+              id: { type: 'STRING' },
+              label: { type: 'STRING' },
+              role: {
+                type: 'STRING',
+                description: 'origin, pathway, target, clinical, or outcome',
+              },
+              detail: { type: 'STRING' },
+              conceptQuery: { type: 'STRING', description: 'Optional FMA ID or organ name' },
+            },
+            required: ['id', 'label', 'role'],
+          },
+        },
+        edges: {
+          type: 'ARRAY',
+          items: {
+            type: 'OBJECT',
+            properties: {
+              fromId: { type: 'STRING' },
+              toId: { type: 'STRING' },
+              relation: { type: 'STRING' },
+            },
+            required: ['fromId', 'toId'],
+          },
+        },
+        comparison: {
+          type: 'OBJECT',
+          properties: {
+            leftHeading: { type: 'STRING' },
+            rightHeading: { type: 'STRING' },
+            rows: {
+              type: 'ARRAY',
+              items: {
+                type: 'OBJECT',
+                properties: {
+                  label: { type: 'STRING' },
+                  left: { type: 'STRING' },
+                  right: { type: 'STRING' },
+                },
+                required: ['label', 'left', 'right'],
+              },
+            },
+          },
+          required: ['leftHeading', 'rightHeading', 'rows'],
+        },
+        checkpoint: {
+          type: 'OBJECT',
+          properties: {
+            question: { type: 'STRING' },
+            options: { type: 'ARRAY', items: { type: 'STRING' } },
+            correctIndex: { type: 'INTEGER' },
+            explanation: { type: 'STRING' },
+          },
+          required: ['question', 'options', 'correctIndex', 'explanation'],
+        },
+      },
+      required: ['diagramType', 'title', 'nodes', 'edges'],
+    },
   },
   required: ['reply', 'actions', 'followUpSuggestions'],
 };

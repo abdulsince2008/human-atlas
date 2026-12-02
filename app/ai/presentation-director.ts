@@ -22,6 +22,10 @@ import {
   resolveConceptForAiQuery,
   sanitizeHexColor,
 } from './navigator-contract';
+import {
+  validateAndNormalizeVisualSpec,
+  type AiVisualTeachingSpec,
+} from './visual-diagram';
 
 export interface AiDirectorRequest {
   topic: string;
@@ -68,6 +72,7 @@ export interface AiDirectedStepDraft {
   colorCallouts?: AiDirectedColorCalloutDraft[];
   annotations?: AiDirectedAnnotationDraft[];
   assessmentCheck?: PresentationAssessmentCheck;
+  visualDiagram?: AiVisualTeachingSpec;
 }
 
 export interface AiDirectedPresentationDraft {
@@ -264,6 +269,42 @@ export const AI_DIRECTOR_REST_SCHEMA = {
             },
             required: ['question', 'options', 'correctIndex', 'explanation'],
           },
+          visualDiagram: {
+            type: 'OBJECT',
+            description: 'Optional step-level mechanism flowchart, pathway map, or comparison board.',
+            properties: {
+              diagramType: { type: 'STRING' },
+              title: { type: 'STRING' },
+              subtitle: { type: 'STRING' },
+              nodes: {
+                type: 'ARRAY',
+                items: {
+                  type: 'OBJECT',
+                  properties: {
+                    id: { type: 'STRING' },
+                    label: { type: 'STRING' },
+                    role: { type: 'STRING' },
+                    detail: { type: 'STRING' },
+                    conceptQuery: { type: 'STRING' },
+                  },
+                  required: ['id', 'label', 'role'],
+                },
+              },
+              edges: {
+                type: 'ARRAY',
+                items: {
+                  type: 'OBJECT',
+                  properties: {
+                    fromId: { type: 'STRING' },
+                    toId: { type: 'STRING' },
+                    relation: { type: 'STRING' },
+                  },
+                  required: ['fromId', 'toId'],
+                },
+              },
+            },
+            required: ['diagramType', 'title', 'nodes', 'edges'],
+          },
         },
         required: [
           'title',
@@ -309,7 +350,7 @@ export function buildAiDirectorSystemPrompt(req: AiDirectorRequest): string {
     '1. Step 1 should orient the learner with intact surrounding context, progressively peeling layers (surgicalRegionId + peeledLayerCount or ghostSurroundings) and dissecting deeper in middle steps.',
     '2. Keep captionText concise (1-2 crisp sentences, max ~180 chars) so recorded 1280x720 video captions stay legible.',
     '3. Write narrationText as natural spoken instructor audio synced cleanly to each 6-14s step duration.',
-    '4. Include 1-3 short educational annotations per step (mark physiological/lesion concepts accurately) and include an assessmentCheck on the final step.',
+    '4. Include 1-3 short educational annotations per step, add a crisp visualDiagram (3-5 nodes + edges) on key mechanism/pathway steps, and include an assessmentCheck on the final step.',
     '5. Never fabricate clinical trial outcomes or claim unmodeled microscopic cellular geometry exists as a 3D mesh; describe microscopic/hemodynamic mechanisms honestly as educational overlays.',
   ].join('\n');
 }
@@ -598,6 +639,8 @@ export function compileAiDraftToPresentation(
       ? (s.stageRole as StepStageRole)
       : undefined;
 
+    const visualDiagram = validateAndNormalizeVisualSpec(s.visualDiagram);
+
     return {
       id: `ai-step-${baseStamp}-${stepNum}`,
       title: stepTitle,
@@ -637,6 +680,7 @@ export function compileAiDraftToPresentation(
       },
       annotations,
       assessmentCheck,
+      visualDiagram,
       reviewStatus: 'automated_check_passed',
     };
   });

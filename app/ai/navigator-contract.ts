@@ -9,6 +9,10 @@ import {
 import { CURATED_KNOWLEDGE } from '../anatomy-knowledge';
 import type { AnatomySex, FemaleAtlasManifest } from '../female-atlas';
 import type { VisualizationMode } from '../tissue-materials';
+import {
+  validateAndNormalizeVisualSpec,
+  type AiVisualTeachingSpec,
+} from './visual-diagram';
 
 export type AiActivityRoute =
   | 'learn'
@@ -80,6 +84,7 @@ export interface AiNavigatorResponsePayload {
   studyTip?: string;
   actions: AiAction[];
   followUpSuggestions: string[];
+  visualTeachingSpec?: AiVisualTeachingSpec;
 }
 
 export interface AiExplorerContext {
@@ -432,7 +437,9 @@ export function validateAndNormalizeAiResponse(raw: unknown): AiNavigatorRespons
     }
   }
 
-  return { reply, studyTip, actions, followUpSuggestions };
+  const visualTeachingSpec = validateAndNormalizeVisualSpec(obj.visualTeachingSpec);
+
+  return { reply, studyTip, actions, followUpSuggestions, visualTeachingSpec };
 }
 
 export function buildAiSystemPrompt(context: AiExplorerContext): string {
@@ -475,6 +482,7 @@ export function buildAiSystemPrompt(context: AiExplorerContext): string {
     '- For deep surgical/layer demonstrations (e.g. "peel chest wall to show coronary arteries" or "dissect neck carotid sheath"), emit surgical_dissection + focus_structure or color_structures.',
     '- For joint or breathing demonstrations (jaw opening/TMJ, skull vault lift, elbow flexion, ribcage breathing), emit play_animation.',
     '- For comprehensive multi-step tutorials or when asked to create/record a video lecture, emit launch_presentation with a rich topic.',
+    '- Whenever explaining mechanisms, pathways, blood supply, nerve innervations, or organ comparisons, include "visualTeachingSpec" with 3-6 concise connected nodes (with conceptQuery for 3D click-focus), directed edges, an optional comparison table, and a 2-4 option active recall checkpoint.',
     '- If asked about female structures (uterus, ovary, Fallopian tube, vagina, clitoris, mammary gland, broad ligament) while on male, emit switch_sex="female" BEFORE focus_structure.',
     '- If asked about male structures (prostate, testis, epididymis, seminal vesicle, penis) while on female, emit switch_sex="male" BEFORE focus_structure.',
   ].join('\n');

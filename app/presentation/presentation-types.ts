@@ -1,5 +1,6 @@
 import { SYSTEMS, type Atlas, type ClipAxis, type SystemId, type View } from '../anatomy';
 import type { ProvenanceReviewStatus } from '../data/provenance-registry';
+import type { AiVisualTeachingSpec } from '../ai/visual-diagram';
 
 /**
  * Anatomy 360 — Clinical Mechanism & Guided 3D Presentation Schema
@@ -142,6 +143,8 @@ export interface PresentationStep {
   reviewStatus?: ProvenanceReviewStatus;
   /** Optional interactive self-check embedded at this step */
   assessmentCheck?: PresentationAssessmentCheck;
+  /** Optional interactive pathway flowchart, cascade diagram, or comparison matrix */
+  visualDiagram?: AiVisualTeachingSpec;
 }
 
 export interface AnatomyPresentation {

@@ -97,6 +97,15 @@ test('compileAiDraftToPresentation compiles multi-step male cardiac draft into v
             { label: 'Myocardium', anchorQuery: 'Heart', tone: 'clinical' },
             { label: 'Ischemic Border Zone', tone: 'warning' },
           ],
+          visualDiagram: {
+            diagramType: 'pathway_flow',
+            title: 'Coronary Perfusion Flow',
+            nodes: [
+              { id: 'v1', label: 'Aortic Root', role: 'origin', conceptQuery: 'Aorta' },
+              { id: 'v2', label: 'Myocardium', role: 'target', conceptQuery: 'Heart' },
+            ],
+            edges: [{ fromId: 'v1', toId: 'v2', relation: 'diastolic perfusion' }],
+          },
           assessmentCheck: {
             question: 'Which layer lies immediately anterior to the pericardial sac?',
             options: ['Sternum and costal cartilages', 'Esophagus'],
@@ -123,6 +132,7 @@ test('compileAiDraftToPresentation compiles multi-step male cardiac draft into v
   assert.equal(result.presentation.steps[1].isConceptualOverlay, true);
   assert.equal(result.presentation.steps[1].annotations[0].isConceptual, false);
   assert.equal(result.presentation.steps[1].annotations[1].isConceptual, true);
+  assert.equal(result.presentation.steps[1].visualDiagram?.nodes.length, 2);
 });
 
 test('compileAiDraftToPresentation infers female sex cleanly for female pelvic topics', () => {
