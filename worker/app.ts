@@ -44,9 +44,10 @@ export const AI_MODEL_NAME = 'gemini-4-hydrogen';
 const SESSION_COOKIE_NAME = 'a360_ai_sid';
 const MAX_JSON_BODY_BYTES = 262_144;
 
-// Random per-isolate ephemeral keys used strictly in local/sandbox preview when env secrets are unset
-const EPHEMERAL_SANDBOX_SIGNING_SECRET = randomHexId(32);
-const EPHEMERAL_SANDBOX_WEBHOOK_SECRET = randomHexId(32);
+// Lazily initialized per-isolate ephemeral keys used strictly in local/sandbox preview when env secrets are unset.
+// Never call crypto.getRandomValues() at module global scope (Cloudflare Workers forbids RNG during startup, code 10021).
+let ephemeralSandboxSigningSecret: string | null = null;
+let ephemeralSandboxWebhookSecret: string | null = null;
 
 const AI_NAVIGATOR_REST_SCHEMA = {
   type: 'OBJECT',
@@ -142,7 +143,7 @@ const AI_NAVIGATOR_REST_SCHEMA = {
 };
 
 const ytSearchCache = new Map<string, { at: number; items: unknown[] }>();
-let ytWindowResetAt = Date.now() + 3_600_000;
+let ytWindowResetAt = 0;
 let ytRequestsInWindow = 0;
 
 const rateLimitWindow = new Map<string, number[]>();
@@ -180,7 +181,10 @@ function getSigningSecret(env: EdgeEnv): { secret: string; ok: boolean } {
   if (isProductionMode(env)) {
     return { secret: '', ok: false };
   }
-  return { secret: EPHEMERAL_SANDBOX_SIGNING_SECRET, ok: true };
+  if (!ephemeralSandboxSigningSecret) {
+    ephemeralSandboxSigningSecret = randomHexId(32);
+  }
+  return { secret: ephemeralSandboxSigningSecret, ok: true };
 }
 
 function getAiWebhookSecret(env: EdgeEnv): { secret: string; configuredViaEnv: boolean } {
@@ -188,7 +192,10 @@ function getAiWebhookSecret(env: EdgeEnv): { secret: string; configuredViaEnv: b
   if (configured) {
     return { secret: configured, configuredViaEnv: true };
   }
-  return { secret: EPHEMERAL_SANDBOX_WEBHOOK_SECRET, configuredViaEnv: false };
+  if (!ephemeralSandboxWebhookSecret) {
+    ephemeralSandboxWebhookSecret = randomHexId(32);
+  }
+  return { secret: ephemeralSandboxWebhookSecret, configuredViaEnv: false };
 }
 
 function jsonResponse(

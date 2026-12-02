@@ -746,3 +746,63 @@ test('Worker entrypoint transparently decompresses /models/*.bin from .bin.gz st
     raw.close();
   }
 });
+
+test('Worker entrypoint evaluates without calling crypto.getRandomValues or Math.random in global scope', async () => {
+  const originalGetRandomValues = globalThis.crypto.getRandomValues.bind(globalThis.crypto);
+  const originalMathRandom = Math.random;
+  let globalRandomCalls = 0;
+
+  Object.defineProperty(globalThis.crypto, 'getRandomValues', {
+    configurable: true,
+    value: () => {
+      globalRandomCalls += 1;
+      throw new Error('Disallowed operation called within global scope: crypto.getRandomValues');
+    },
+  });
+  Math.random = () => {
+    globalRandomCalls += 1;
+    throw new Error('Disallowed operation called within global scope: Math.random');
+  };
+
+  try {
+    const freshApp = await import(`./app.ts?globalScopeGuard=${Date.now()}`);
+    assert.equal(typeof freshApp.handleEdgeRequest, 'function');
+    assert.equal(globalRandomCalls, 0);
+  } finally {
+    Object.defineProperty(globalThis.crypto, 'getRandomValues', {
+      configurable: true,
+      value: originalGetRandomValues,
+    });
+    Math.random = originalMathRandom;
+  }
+});
+
+test('Sandbox mode lazily creates and reuses ephemeral signing secret across requests', async () => {
+  const { db, raw } = createMockD1Database();
+  try {
+    const sandboxEnv = createBaseEnv(db, {
+      NODE_ENV: 'test',
+      AI_QUOTA_SIGNING_SECRET: '',
+    });
+    const res1 = await handleEdgeRequest(
+      new Request('https://alphatomy.elysiumforge.solutions/api/ai/entitlement'),
+      sandboxEnv,
+    );
+    assert.equal(res1.status, 200);
+    const body1 = (await res1.json()) as { bearerToken: string; account: { accountId: string } };
+    assert.ok(body1.bearerToken.includes('.'));
+
+    const res2 = await handleEdgeRequest(
+      new Request('https://alphatomy.elysiumforge.solutions/api/ai/entitlement', {
+        headers: { Authorization: `Bearer ${body1.bearerToken}` },
+      }),
+      sandboxEnv,
+    );
+    assert.equal(res2.status, 200);
+    const body2 = (await res2.json()) as { account: { accountId: string } };
+    assert.equal(body2.account.accountId, body1.account.accountId);
+  } finally {
+    raw.close();
+  }
+});
+
