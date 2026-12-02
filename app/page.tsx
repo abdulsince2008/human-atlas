@@ -1,37 +1,16 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
-import type { Atlas, SystemId } from './anatomy';
+import type { Atlas, SystemId, View } from './anatomy';
 import { CANONICAL_SYSTEMS, type CanonicalSystemId } from './anatomy-systems';
+import type { AnatomySex } from './atlas-layers';
 import SiteHeader, { type AppRoute } from './components/SiteHeader';
+import { OfflineIndicator } from './components/PWAInstallControls';
 import { FirebaseProvider } from './components/FirebaseContext';
 import FirebaseErrorBoundary from './components/FirebaseErrorBoundary';
 import { BillingProvider } from './components/BillingContext';
 import { StudyProvider, useStudy } from './components/StudyContext';
 import type { CurriculumAuthorityId, EducationDomainId } from './education/education-types';
 import type { LearningCategoryId } from './learning-data';
-import AboutPage from './pages/AboutPage';
-import AllToolsPage from './pages/AllToolsPage';
-import AtlasManagerPage from './pages/AtlasManagerPage';
-import ClinicalPage from './pages/ClinicalPage';
-import ContactPage from './pages/ContactPage';
-import DashboardPage from './pages/DashboardPage';
-import EducatorPage from './pages/EducatorPage';
-import FeaturesPage from './pages/FeaturesPage';
-import HistologyPage from './pages/HistologyPage';
 import HomePage from './pages/HomePage';
-import LearnPage from './pages/LearnPage';
-import PhysiologyPage from './pages/PhysiologyPage';
-import PracticalLabPage from './pages/PracticalLabPage';
-import PricingPage from './pages/PricingPage';
-import PrivacyPage from './pages/PrivacyPage';
-import QuizPage from './pages/QuizPage';
-import RefundPolicyPage from './pages/RefundPolicyPage';
-import RelationshipsPage from './pages/RelationshipsPage';
-import RevisionPage from './pages/RevisionPage';
-import SearchPage from './pages/SearchPage';
-import SyllabusNavigatorPage from './pages/SyllabusNavigatorPage';
-import SystemsPage from './pages/SystemsPage';
-import TermsPage from './pages/TermsPage';
-import UniversalStudyWorkspace from './components/UniversalStudyWorkspace';
 import {
   encodeStudyContextHash,
   parseStudyContextFromHash,
@@ -40,6 +19,29 @@ import {
 
 const ExplorerView = lazy(() => import('./components/ExplorerView'));
 const PresentationStudioPage = lazy(() => import('./pages/PresentationStudioPage'));
+const UniversalStudyWorkspace = lazy(() => import('./components/UniversalStudyWorkspace'));
+const AboutPage = lazy(() => import('./pages/AboutPage'));
+const AllToolsPage = lazy(() => import('./pages/AllToolsPage'));
+const AtlasManagerPage = lazy(() => import('./pages/AtlasManagerPage'));
+const ClinicalPage = lazy(() => import('./pages/ClinicalPage'));
+const ContactPage = lazy(() => import('./pages/ContactPage'));
+const DashboardPage = lazy(() => import('./pages/DashboardPage'));
+const EducatorPage = lazy(() => import('./pages/EducatorPage'));
+const FeaturesPage = lazy(() => import('./pages/FeaturesPage'));
+const HistologyPage = lazy(() => import('./pages/HistologyPage'));
+const LearnPage = lazy(() => import('./pages/LearnPage'));
+const PhysiologyPage = lazy(() => import('./pages/PhysiologyPage'));
+const PracticalLabPage = lazy(() => import('./pages/PracticalLabPage'));
+const PricingPage = lazy(() => import('./pages/PricingPage'));
+const PrivacyPage = lazy(() => import('./pages/PrivacyPage'));
+const QuizPage = lazy(() => import('./pages/QuizPage'));
+const RefundPolicyPage = lazy(() => import('./pages/RefundPolicyPage'));
+const RelationshipsPage = lazy(() => import('./pages/RelationshipsPage'));
+const RevisionPage = lazy(() => import('./pages/RevisionPage'));
+const SearchPage = lazy(() => import('./pages/SearchPage'));
+const SyllabusNavigatorPage = lazy(() => import('./pages/SyllabusNavigatorPage'));
+const SystemsPage = lazy(() => import('./pages/SystemsPage'));
+const TermsPage = lazy(() => import('./pages/TermsPage'));
 
 function parseRouteFromHash(): AppRoute {
   const hash = window.location.hash.replace(/^#\/?/, '').split('?')[0].toLowerCase();
@@ -146,6 +148,8 @@ export default function Home() {
   const [focusConceptId, setFocusConceptId] = useState<string | null>(null);
   const [focusPartId, setFocusPartId] = useState<string | null>(null);
   const [visibleMeshSystems, setVisibleMeshSystems] = useState<SystemId[] | null>(null);
+  const [explorerSexIntent, setExplorerSexIntent] = useState<AnatomySex | null>(null);
+  const [explorerViewIntent, setExplorerViewIntent] = useState<View | null>(null);
 
   const [learnCategoryIntent, setLearnCategoryIntent] = useState<LearningCategoryId | null>(null);
   const [learnDomainIntent, setLearnDomainIntent] = useState<EducationDomainId | null>(null);
@@ -293,6 +297,35 @@ export default function Home() {
       if (nextRoute === 'study') {
         setStudyInputState(parseStudyContextFromHash(window.location.hash));
       }
+
+      if (nextRoute === 'explorer') {
+        const concept = params.get('concept');
+        const part = params.get('part');
+        const systemsRaw = params.get('systems');
+        const sexRaw = params.get('sex');
+        const viewRaw = params.get('view');
+        if (concept) setFocusConceptId(concept);
+        if (part) setFocusPartId(part);
+        if (systemsRaw) {
+          const parsedSystems = systemsRaw
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean) as SystemId[];
+          if (parsedSystems.length > 0) setVisibleMeshSystems(parsedSystems);
+        }
+        if (sexRaw === 'male' || sexRaw === 'female') {
+          setExplorerSexIntent(sexRaw);
+        }
+        if (
+          viewRaw === 'three-quarter' ||
+          viewRaw === 'front' ||
+          viewRaw === 'back' ||
+          viewRaw === 'left' ||
+          viewRaw === 'right'
+        ) {
+          setExplorerViewIntent(viewRaw);
+        }
+      }
     };
 
     syncFromHash(false);
@@ -365,6 +398,8 @@ export default function Home() {
     setFocusConceptId(null);
     setFocusPartId(null);
     setVisibleMeshSystems(null);
+    setExplorerSexIntent(null);
+    setExplorerViewIntent(null);
   }, []);
 
   const openActivityFromExplorer = useCallback(
@@ -642,6 +677,8 @@ export default function Home() {
               onOpenSearch={() => openSearchWithQuery('')}
             />
 
+            <OfflineIndicator />
+
             <main className="a360-main">
               {route === 'home' && (
                 <HomePage
@@ -659,6 +696,17 @@ export default function Home() {
                   onOpenStudyContext={(input) => openStudyContext(input, 'home')}
                 />
               )}
+
+              <Suspense
+                fallback={
+                  route !== 'home' && route !== 'explorer' && route !== 'present' ? (
+                    <div className="a360-explorer-fallback" role="status">
+                      <strong>Loading workspace…</strong>
+                      <span>Preparing curriculum and tools</span>
+                    </div>
+                  ) : null
+                }
+              >
 
               {route === 'study' && (
                 <UniversalStudyWorkspace
@@ -921,6 +969,8 @@ export default function Home() {
                     initialFocusConceptId={focusConceptId}
                     initialFocusPartId={focusPartId}
                     initialVisibleSystems={visibleMeshSystems}
+                    initialSex={explorerSexIntent}
+                    initialView={explorerViewIntent}
                     onClearExternalIntent={clearExternalIntent}
                     onOpenFullSearch={() => navigate('search')}
                     onOpenRelationships={openRelationships}
@@ -930,6 +980,7 @@ export default function Home() {
                   />
                 </Suspense>
               )}
+              </Suspense>
             </main>
             </div>
           </BillingProvider>

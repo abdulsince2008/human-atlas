@@ -7,6 +7,7 @@ import {
   type ToolCategoryId,
 } from '../navigation-registry';
 import ToolIcon from './ToolIcon';
+import { PWAInstallButton } from './PWAInstallControls';
 
 export type { AppRoute } from '../navigation-registry';
 
@@ -198,6 +199,7 @@ export default function SiteHeader({ route, onNavigate, onOpenSearch }: Props) {
         </nav>
 
         <div className="a360-header-actions">
+          <PWAInstallButton />
           <button
             type="button"
             className="a360-search-trigger"

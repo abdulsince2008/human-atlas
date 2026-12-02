@@ -2126,7 +2126,7 @@ export async function handleEdgeRequest(request: Request, env: EdgeEnv): Promise
       }
 
       const sandboxSecret =
-        env.BILLING_WEBHOOK_SECRET?.trim() || EPHEMERAL_SANDBOX_WEBHOOK_SECRET;
+        env.BILLING_WEBHOOK_SECRET?.trim() || getAiWebhookSecret(env).secret;
       const rawBody = JSON.stringify(eventPayload);
       const sigHeader = await signBillingWebhookEdge(rawBody, sandboxSecret);
       const result = await verifyAndProcessBillingWebhookEdge({

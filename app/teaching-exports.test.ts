@@ -22,7 +22,7 @@ test('Chapter Presentation exports generate valid non-empty PPTX (ZIP/OOXML) and
   assert.equal(pptxBytes[0], 0x50);
   assert.equal(pptxBytes[1], 0x4b);
 
-  const pdfBytes = buildChapterPresentationPdf(
+  const pdfBytes = await buildChapterPresentationPdf(
     sampleChapter.presentationDeck,
     sampleChapter.chapterCode,
   );
@@ -30,7 +30,7 @@ test('Chapter Presentation exports generate valid non-empty PPTX (ZIP/OOXML) and
   assert.equal(pdfHeader, '%PDF-');
   assert.ok(pdfBytes.byteLength > 2_000);
 
-  const guidePdf = buildChapterStudyGuidePdf(
+  const guidePdf = await buildChapterStudyGuidePdf(
     sampleChapter,
     'Medical Foundations',
     sampleChapter.depthExplanations.medical_foundations ?? sampleChapter.summary,
@@ -40,7 +40,7 @@ test('Chapter Presentation exports generate valid non-empty PPTX (ZIP/OOXML) and
 });
 
 test('Universal Educator Workspace exports generate valid PDF and PPTX for lecture outlines and worksheets', async () => {
-  const outlinePdf = buildUniversalEducatorPdf({
+  const outlinePdf = await buildUniversalEducatorPdf({
     sourceKind: 'domain',
     domainId: 'human_anatomy',
     tier: 'bs_mbbs',
@@ -49,7 +49,7 @@ test('Universal Educator Workspace exports generate valid PDF and PPTX for lectu
   assert.equal(new TextDecoder().decode(outlinePdf.slice(0, 5)), '%PDF-');
   assert.ok(outlinePdf.byteLength > 3_000);
 
-  const worksheetPdf = buildUniversalEducatorPdf({
+  const worksheetPdf = await buildUniversalEducatorPdf({
     sourceKind: 'domain',
     domainId: 'pharmacology',
     tier: 'school_9_12',

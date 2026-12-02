@@ -1603,6 +1603,8 @@ button:disabled {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  min-width: 0;
+  flex: 0 1 auto;
 }
 
 .explorer-title {
@@ -1622,7 +1624,10 @@ button:disabled {
 .explorer-top-actions {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
   gap: 8px;
+  flex-shrink: 0;
   pointer-events: auto;
 }
 
@@ -1635,22 +1640,39 @@ button:disabled {
   border-radius: 10px;
   background: rgba(255, 255, 255, 0.96);
   box-shadow: 0 4px 16px rgba(15, 23, 42, 0.06);
+  flex-shrink: 0;
   pointer-events: auto;
 }
 
-@media (min-width: 1080px) {
+@media (min-width: 768px) {
   .model-sex-switcher {
-    position: absolute;
-    left: 50%;
-    top: 50%;
-    transform: translate(-50%, -50%);
+    margin-inline: auto;
+  }
+}
+
+@media (max-width: 1200px) and (min-width: 768px) {
+  .explorer-top-actions kbd {
+    display: none;
+  }
+
+  .explorer-top-actions button {
+    height: 36px;
+    padding: 0 9px;
+    gap: 6px;
+    font-size: 12px;
+  }
+
+  .model-sex-switcher button {
+    min-width: 58px;
+    padding: 0 10px;
+    height: 30px;
   }
 }
 
 .model-sex-switcher button {
   height: 32px;
-  min-width: 72px;
-  padding: 0 14px;
+  min-width: 68px;
+  padding: 0 13px;
   border: 0;
   border-radius: 7px;
   background: transparent;
@@ -1683,6 +1705,7 @@ button:disabled {
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  white-space: nowrap;
   color: var(--foreground);
 }
 
@@ -3239,16 +3262,32 @@ body:has(.detail-sheet) [data-slot='sheet-overlay'] {
 
   .explorer-header {
     top: 10px;
-    left: 12px;
-    right: 12px;
+    left: 10px;
+    right: 10px;
+    gap: 6px;
+  }
+
+  .explorer-identity {
+    min-width: 0;
+    flex: 1 1 auto;
   }
 
   .explorer-title {
-    font-size: 14px;
+    font-size: 13px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .explorer-meta {
     font-size: 10px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .explorer-top-actions {
+    gap: 4px;
   }
 
   .explorer-top-actions span,
@@ -3256,23 +3295,24 @@ body:has(.detail-sheet) [data-slot='sheet-overlay'] {
     display: none;
   }
 
-  .explorer-top-actions button {
-    width: 44px;
-    min-width: 44px;
-    height: 44px;
+  .explorer-top-actions button,
+  .explorer-top-actions .icon-button {
+    width: 36px;
+    min-width: 36px;
+    height: 36px;
     padding: 0;
     justify-content: center;
   }
 
   .model-sex-switcher {
     position: absolute;
-    top: 62px;
+    top: 56px;
     left: 50%;
     transform: translateX(-50%);
   }
 
   .view-controls {
-    top: 110px;
+    top: 106px;
     left: 10px;
     right: 10px;
     transform: none;

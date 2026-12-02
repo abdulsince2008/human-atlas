@@ -140,10 +140,10 @@ export default function ChapterDeckViewer({ deck, chapterCode }: Props) {
     }
   };
 
-  const handleDownloadPdf = () => {
+  const handleDownloadPdf = async () => {
     setExportingFormat('pdf');
     try {
-      const bytes = buildChapterPresentationPdf(deck, chapterCode);
+      const bytes = await buildChapterPresentationPdf(deck, chapterCode);
       triggerBinaryDownload(
         `${(chapterCode ?? deck.id).toLowerCase()}-presentation-deck.pdf`,
         bytes,

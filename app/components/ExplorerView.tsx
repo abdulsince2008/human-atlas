@@ -21,6 +21,7 @@ import {
   RotateCw,
   Scissors,
   Search,
+  Share2,
   SlidersHorizontal,
   Sparkles,
   Square,
@@ -132,6 +133,8 @@ interface Props {
   initialFocusConceptId?: string | null;
   initialFocusPartId?: string | null;
   initialVisibleSystems?: SystemId[] | null;
+  initialSex?: AnatomySex | null;
+  initialView?: View | null;
   onClearExternalIntent: () => void;
   onOpenFullSearch: () => void;
   onOpenRelationships?: (conceptId: string) => void;
@@ -179,6 +182,8 @@ export default function ExplorerView({
   initialFocusConceptId,
   initialFocusPartId,
   initialVisibleSystems,
+  initialSex,
+  initialView,
   onClearExternalIntent,
   onOpenFullSearch,
   onOpenRelationships,
@@ -245,6 +250,8 @@ export default function ExplorerView({
   const [chosen, setChosen] = useState<Concept | null>(null);
   const [hudHidden, setHudHidden] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [shareCopied, setShareCopied] = useState(false);
+  const shareTimeoutRef = useRef<number | null>(null);
   const [groupAnimTarget, setGroupAnimTarget] = useState<{
     groupId: string;
     startAmount: number;
@@ -609,9 +616,17 @@ export default function ExplorerView({
     [parts, engine.dissectionMode, tapToRemove],
   );
 
-  // Handle external navigation requests (from Home, Systems, Learn, Quiz, Search)
+  // Handle external navigation & deep-link requests (from Home, Systems, Learn, Quiz, Search, shared URLs)
   useEffect(() => {
     if (!atlas) return;
+    if (initialSex && initialSex !== anatomySex) {
+      selectAnatomySex(initialSex);
+      return;
+    }
+    if (initialView && initialView !== view) {
+      setView(initialView);
+      setEngine((st) => ({ ...st, resetCounter: st.resetCounter + 1 }));
+    }
     if (initialFocusConceptId) {
       if (isFemaleSpecificTarget(initialFocusConceptId, null) && anatomySex !== 'female') {
         selectAnatomySex('female');
@@ -664,6 +679,8 @@ export default function ExplorerView({
       setChosen(null);
       setDetails(false);
       onClearExternalIntent();
+    } else if (initialSex || initialView) {
+      onClearExternalIntent();
     }
   }, [
     atlas,
@@ -671,11 +688,14 @@ export default function ExplorerView({
     maleOverlay,
     femaleAtlas,
     anatomySex,
+    view,
     conceptsById,
     parts,
     initialFocusConceptId,
     initialFocusPartId,
     initialVisibleSystems,
+    initialSex,
+    initialView,
     selectAnatomySex,
     chooseConcept,
     choosePart,
@@ -987,6 +1007,34 @@ export default function ExplorerView({
     setDetails(false);
     setPanel(null);
   };
+
+  const copyShare3DLink = useCallback(async () => {
+    const params = new URLSearchParams();
+    params.set('sex', anatomySex);
+    params.set('view', view);
+    if (chosen) {
+      params.set('concept', chosen.id);
+    }
+    if (engine.visible.length > 0 && engine.visible.length < activeSystems.length) {
+      params.set('systems', engine.visible.join(','));
+    }
+    const shareHash = `#/explorer?${params.toString()}`;
+    window.history.replaceState(null, '', shareHash);
+    setShareCopied(true);
+    if (shareTimeoutRef.current !== null) {
+      window.clearTimeout(shareTimeoutRef.current);
+    }
+    shareTimeoutRef.current = window.setTimeout(() => {
+      setShareCopied(false);
+      shareTimeoutRef.current = null;
+    }, 2400);
+    const fullUrl = `${window.location.origin}${window.location.pathname}${shareHash}`;
+    try {
+      await navigator.clipboard?.writeText(fullUrl);
+    } catch {
+      // Fallback: hash is updated in the address bar for immediate copy
+    }
+  }, [anatomySex, view, chosen, engine.visible, activeSystems.length]);
 
   const openPanel = (next: 'layers' | 'search') => {
     setDetails(false);
@@ -1468,6 +1516,17 @@ export default function ExplorerView({
                 <span>Find structure</span>
                 <kbd>/</kbd>
               </Button>
+              <Button
+                variant="ghost"
+                onClick={copyShare3DLink}
+                data-testid="share-3d-view-btn"
+                aria-label="Copy shareable 3D view link"
+                title="Copy a direct link to this 3D structure and camera view"
+              >
+                <Share2 size={16} />
+                <span>{shareCopied ? 'Copied Link' : 'Share'}</span>
+              </Button>
+
               <Button
                 variant="ghost"
                 className="icon-button"

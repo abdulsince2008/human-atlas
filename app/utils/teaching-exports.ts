@@ -1,5 +1,5 @@
-import PptxGenJS from 'pptxgenjs';
-import { jsPDF } from 'jspdf';
+import type PptxGenJS from 'pptxgenjs';
+import type { jsPDF } from 'jspdf';
 import type { ChapterPresentationDeck, EducationTopic } from '../education/education-types';
 import { EDUCATION_TOPICS, resolveExplanationForTrack } from '../education/education-content';
 import { resolveReadingLinks } from '../education/verified-sources';
@@ -20,8 +20,11 @@ import {
 
 type PptxConstructor = new () => PptxGenJS;
 
-function createPptxInstance(): PptxGenJS {
-  const mod = PptxGenJS as unknown as PptxConstructor | { default?: PptxConstructor };
+async function createPptxInstance(): Promise<PptxGenJS> {
+  const imported = await import('pptxgenjs');
+  const mod = (imported.default ?? imported) as unknown as
+    | PptxConstructor
+    | { default?: PptxConstructor };
   const Ctor =
     typeof mod === 'function'
       ? mod
@@ -60,7 +63,7 @@ export async function buildChapterPresentationPptx(
   deck: ChapterPresentationDeck,
   chapterCode?: string,
 ): Promise<Uint8Array> {
-  const pptx = createPptxInstance();
+  const pptx = await createPptxInstance();
   pptx.layout = 'LAYOUT_WIDE';
   pptx.author = deck.author;
   pptx.subject = deck.title;
@@ -205,7 +208,7 @@ export async function buildUniversalEducatorPptx(
   const isOutline = options.exportKind === 'lecture_outline';
   const includeAnswerKey = options.includeAnswerKey ?? !isOutline;
 
-  const pptx = createPptxInstance();
+  const pptx = await createPptxInstance();
   pptx.layout = 'LAYOUT_WIDE';
   pptx.title = title;
   pptx.author = 'Alphatomy Teacher & Professor Workspace';
@@ -425,8 +428,8 @@ class PdfWriter {
   readonly maxWidth = 180;
   readonly pageHeight = 282;
 
-  constructor() {
-    this.doc = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait' });
+  constructor(doc: jsPDF) {
+    this.doc = doc;
   }
 
   private ensureSpace(neededMm: number) {
@@ -488,11 +491,16 @@ class PdfWriter {
   }
 }
 
-export function buildChapterPresentationPdf(
+async function createPdfWriter(): Promise<PdfWriter> {
+  const { jsPDF: JsPdfCtor } = await import('jspdf');
+  return new PdfWriter(new JsPdfCtor({ unit: 'mm', format: 'a4', orientation: 'portrait' }));
+}
+
+export async function buildChapterPresentationPdf(
   deck: ChapterPresentationDeck,
   chapterCode?: string,
-): Uint8Array {
-  const w = new PdfWriter();
+): Promise<Uint8Array> {
+  const w = await createPdfWriter();
   w.addTitle(`${chapterCode ? `${chapterCode} — ` : ''}${deck.title}`);
   w.addParagraph(
     `Author: ${deck.author} | Licence: ${deck.licence} | Slides: ${deck.slides.length} | Status: awaiting_academic_review`,
@@ -524,12 +532,12 @@ export function buildChapterPresentationPdf(
   return w.toBytes();
 }
 
-export function buildChapterStudyGuidePdf(
+export async function buildChapterStudyGuidePdf(
   topic: EducationTopic,
   trackLabel: string,
   explanationText: string,
-): Uint8Array {
-  const w = new PdfWriter();
+): Promise<Uint8Array> {
+  const w = await createPdfWriter();
   w.addTitle(`${topic.chapterCode ? `${topic.chapterCode}: ` : ''}${topic.chapterTitle} — ${topic.title}`);
   w.addParagraph(
     `Academic Track Depth: ${trackLabel} | Review Status: ${topic.completionTracker?.reviewStatus ?? topic.reviewStatus} (educational reference; not faculty-certified)`,
@@ -566,14 +574,16 @@ export function buildChapterStudyGuidePdf(
   return w.toBytes();
 }
 
-export function buildUniversalEducatorPdf(options: UniversalEducatorExportOptions): Uint8Array {
+export async function buildUniversalEducatorPdf(
+  options: UniversalEducatorExportOptions,
+): Promise<Uint8Array> {
   const tierMeta = ACADEMIC_DEPTH_LABELS[options.tier];
   const { title, subtitle, topics, knownGaps } = resolveEducatorTopicSelection(options);
   const isOutline = options.exportKind === 'lecture_outline';
   const includeAnswerKey = options.includeAnswerKey ?? !isOutline;
   const questions = getEducatorQuestionsForTopics(topics, options.tier);
 
-  const w = new PdfWriter();
+  const w = await createPdfWriter();
   w.addTitle(
     isOutline
       ? 'Alphatomy — Instructor Lecture & Seminar Outline'

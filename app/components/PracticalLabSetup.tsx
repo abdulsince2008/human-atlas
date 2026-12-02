@@ -180,6 +180,22 @@ export default function PracticalLabSetup({
     });
   };
 
+  const handleStartSpotterQuickstart = () => {
+    if (!atlas) return;
+    const pool = calculatePoolAvailability(atlas, scope, 'identify', 'foundational');
+    if (pool.totalAvailable <= 0) return;
+    onStartExam({
+      scope,
+      mode: 'identify',
+      difficulty: 'foundational',
+      questionCount: Math.min(10, pool.totalAvailable),
+      timerMode: 'timed',
+      secondsPerQuestion: 60,
+      preset: 'strict',
+      label: 'Timed OSPE Spotter (60s/station)',
+    });
+  };
+
   const formatDuration = (sec: number) => {
     const m = Math.floor(sec / 60);
     const s = sec % 60;
@@ -216,7 +232,7 @@ export default function PracticalLabSetup({
           </span>
         </div>
 
-        <div className="a360-plab-stat-action">
+        <div className="a360-plab-stat-action flex flex-wrap gap-2">
           {weakList.length > 0 ? (
             <button
               type="button"
@@ -233,6 +249,16 @@ export default function PracticalLabSetup({
               <span>No pending weak structures</span>
             </div>
           )}
+          <button
+            type="button"
+            data-testid="ospe-quickstart-btn"
+            className="a360-btn-secondary"
+            disabled={!atlas}
+            onClick={handleStartSpotterQuickstart}
+          >
+            <Clock size={15} />
+            1-Click 60s OSPE Spotter
+          </button>
         </div>
       </section>
 

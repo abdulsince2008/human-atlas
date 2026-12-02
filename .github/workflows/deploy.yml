@@ -32,12 +32,7 @@ jobs:
           node-version: '22'
 
       - name: Install dependencies
-        run: |
-          if [ -f package-lock.json ]; then
-            npm ci --no-audit --no-fund || (echo "::warning::Stale lockfile; falling back to npm install" && rm -f package-lock.json && npm install --no-audit --no-fund)
-          else
-            npm install --no-audit --no-fund
-          fi
+        run: npm ci --no-audit --no-fund
 
       - name: Build Alphatomy static assets
         run: npm run build:cf

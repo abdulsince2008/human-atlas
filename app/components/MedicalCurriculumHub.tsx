@@ -1011,8 +1011,8 @@ export default function MedicalCurriculumHub({
                         <button
                           type="button"
                           data-testid="download-study-guide-pdf"
-                          onClick={() => {
-                            const bytes = buildChapterStudyGuidePdf(
+                          onClick={async () => {
+                            const bytes = await buildChapterStudyGuidePdf(
                               activeTopic,
                               getTrackById(depthInfo.trackUsed)?.shortLabel ?? depthInfo.trackUsed,
                               depthInfo.text,

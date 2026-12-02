@@ -235,10 +235,10 @@ export default function EducatorToolkitPanel({
         ? frameworkId
         : activeCustomSyllabus?.id ?? 'custom';
 
-  const handleDownloadPdf = () => {
+  const handleDownloadPdf = async () => {
     setExportingFormat('pdf');
     try {
-      const bytes = buildUniversalEducatorPdf(buildExportOptions());
+      const bytes = await buildUniversalEducatorPdf(buildExportOptions());
       triggerBinaryDownload(
         `anatomy360-${exportSlug}-${tier}-${exportKind}.pdf`,
         bytes,
