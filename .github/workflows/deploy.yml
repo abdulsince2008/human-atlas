@@ -33,7 +33,7 @@ jobs:
       - name: Install dependencies
         run: |
           if [ -f package-lock.json ]; then
-            npm ci
+            npm ci --no-audit --no-fund || (echo "Stale package-lock.json detected; refreshing dependencies with npm install..." && rm -f package-lock.json && npm install --no-audit --no-fund)
           else
             npm install --no-audit --no-fund
           fi
@@ -45,4 +45,5 @@ jobs:
         uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          wranglerVersion: '4'
           command: deploy --name human-atlas
