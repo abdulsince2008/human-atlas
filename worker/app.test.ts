@@ -14,11 +14,15 @@ import { hmacSha256Hex } from './edge-crypto';
 function createMockD1Database(): { db: D1Database; raw: DatabaseSync } {
   const raw = new DatabaseSync(':memory:');
   raw.exec('PRAGMA foreign_keys = ON;');
-  const migrationSql = fs.readFileSync(
-    path.resolve(process.cwd(), 'migrations', '0001_init.sql'),
-    'utf8',
-  );
-  raw.exec(migrationSql);
+  const migrationsDir = path.resolve(process.cwd(), 'migrations');
+  const migrationFiles = fs
+    .readdirSync(migrationsDir)
+    .filter((f) => f.endsWith('.sql'))
+    .sort();
+  for (const file of migrationFiles) {
+    const migrationSql = fs.readFileSync(path.join(migrationsDir, file), 'utf8');
+    raw.exec(migrationSql);
+  }
 
   class MockPreparedStatement implements D1PreparedStatement {
     private params: unknown[] = [];
@@ -805,4 +809,195 @@ test('Sandbox mode lazily creates and reuses ephemeral signing secret across req
     raw.close();
   }
 });
+
+test('Teacher 20-30% referral program handles enrollment, resolution, self-referral guard, 20% credit, and refund reversal', async () => {
+  const { db, raw } = createMockD1Database();
+  try {
+    const env = createBaseEnv(db);
+
+    // 1. Partner A enrolls with a custom code
+    const enrollRes = await handleEdgeRequest(
+      new Request('https://alphatomy.elysiumforge.solutions/api/referrals/enroll', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'Anatomy360',
+        },
+        body: JSON.stringify({
+          displayName: 'Dr. Ananya Rao',
+          institutionName: 'St. Jude Medical College',
+          referralCode: 'DR_RAO_2026',
+        }),
+      }),
+      env,
+    );
+    assert.equal(enrollRes.status, 200);
+    const enrollJson = (await enrollRes.json()) as {
+      ok: boolean;
+      bearerToken: string;
+      summary: {
+        enrolled: boolean;
+        profile: { referralCode: string; affiliateId: string };
+        tier: { ratePercent: number; rateBps: number };
+        stats: { netPaidReferrals: number; pendingPayoutCents: number };
+      };
+    };
+    assert.equal(enrollJson.ok, true);
+    assert.equal(enrollJson.summary.enrolled, true);
+    assert.equal(enrollJson.summary.profile.referralCode, 'DR_RAO_2026');
+    assert.equal(enrollJson.summary.tier.ratePercent, 20);
+    assert.equal(enrollJson.summary.tier.rateBps, 2000);
+
+    const partnerBearer = enrollJson.bearerToken;
+
+    // 2. Different user (Buyer B) tries to claim the same code -> 409 CODE_TAKEN
+    const conflictRes = await handleEdgeRequest(
+      new Request('https://alphatomy.elysiumforge.solutions/api/referrals/enroll', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'Anatomy360',
+        },
+        body: JSON.stringify({
+          displayName: 'Another Lecturer',
+          referralCode: 'DR_RAO_2026',
+        }),
+      }),
+      env,
+    );
+    assert.equal(conflictRes.status, 409);
+
+    // 3. Public code resolution exposes no PII
+    const resolveRes = await handleEdgeRequest(
+      new Request('https://alphatomy.elysiumforge.solutions/api/referrals/resolve?code=dr_rao_2026'),
+      env,
+    );
+    assert.equal(resolveRes.status, 200);
+    const resolveJson = (await resolveRes.json()) as {
+      ok: boolean;
+      referral: { referralCode: string; displayName: string; commissionRatePercent: number };
+    };
+    assert.equal(resolveJson.ok, true);
+    assert.equal(resolveJson.referral.referralCode, 'DR_RAO_2026');
+    assert.equal(resolveJson.referral.displayName, 'Dr. Ananya Rao');
+    assert.equal(resolveJson.referral.commissionRatePercent, 20);
+    assert.equal('payoutEmail' in resolveJson.referral, false);
+    assert.equal('accountId' in resolveJson.referral, false);
+
+    // 4. Partner A self-referral sandbox purchase does NOT accrue commission
+    const selfBuyRes = await handleEdgeRequest(
+      new Request('https://alphatomy.elysiumforge.solutions/api/billing/sandbox/simulate', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'Anatomy360',
+          Authorization: `Bearer ${partnerBearer}`,
+        },
+        body: JSON.stringify({
+          scenario: 'purchase_student_monthly',
+          referralCode: 'DR_RAO_2026',
+        }),
+      }),
+      env,
+    );
+    assert.equal(selfBuyRes.status, 200);
+
+    const afterSelfRes = await handleEdgeRequest(
+      new Request('https://alphatomy.elysiumforge.solutions/api/referrals/me', {
+        headers: { Authorization: `Bearer ${partnerBearer}` },
+      }),
+      env,
+    );
+    const afterSelfJson = (await afterSelfRes.json()) as {
+      summary: { stats: { netPaidReferrals: number; pendingPayoutCents: number } };
+    };
+    assert.equal(afterSelfJson.summary.stats.netPaidReferrals, 0);
+    assert.equal(afterSelfJson.summary.stats.pendingPayoutCents, 0);
+
+    // 5. Independent Buyer B purchases Educator Annual ($79.99) via Partner A's code -> $16.00 (20%) pending
+    const buyerBuyRes = await handleEdgeRequest(
+      new Request('https://alphatomy.elysiumforge.solutions/api/billing/sandbox/simulate', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'Anatomy360',
+        },
+        body: JSON.stringify({
+          scenario: 'purchase_educator_annual',
+          referralCode: 'DR_RAO_2026',
+        }),
+      }),
+      env,
+    );
+    assert.equal(buyerBuyRes.status, 200);
+    const buyerBuyJson = (await buyerBuyRes.json()) as { bearerToken: string };
+
+    const partnerAfterBuyRes = await handleEdgeRequest(
+      new Request('https://alphatomy.elysiumforge.solutions/api/referrals/me', {
+        headers: { Authorization: `Bearer ${partnerBearer}` },
+      }),
+      env,
+    );
+    const partnerAfterBuyJson = (await partnerAfterBuyRes.json()) as {
+      summary: {
+        stats: { netPaidReferrals: number; pendingPayoutCents: number; reversedCents: number };
+        entries: Array<{
+          commissionBasisCents: number;
+          commissionRateBps: number;
+          amountPayableCents: number;
+          settlementStatus: string;
+        }>;
+      };
+    };
+    assert.equal(partnerAfterBuyJson.summary.stats.netPaidReferrals, 1);
+    assert.equal(partnerAfterBuyJson.summary.stats.pendingPayoutCents, 1600);
+    assert.equal(partnerAfterBuyJson.summary.entries.length, 1);
+    assert.equal(partnerAfterBuyJson.summary.entries[0].commissionBasisCents, 7999);
+    assert.equal(partnerAfterBuyJson.summary.entries[0].commissionRateBps, 2000);
+    assert.equal(partnerAfterBuyJson.summary.entries[0].amountPayableCents, 1600);
+    assert.equal(partnerAfterBuyJson.summary.entries[0].settlementStatus, 'pending_payout');
+
+    // 6. Buyer B refunds -> Partner A's commission reverses automatically ($0 payable)
+    const refundRes = await handleEdgeRequest(
+      new Request('https://alphatomy.elysiumforge.solutions/api/billing/sandbox/simulate', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'Anatomy360',
+          Authorization: `Bearer ${buyerBuyJson.bearerToken}`,
+        },
+        body: JSON.stringify({ scenario: 'refund' }),
+      }),
+      env,
+    );
+    assert.equal(refundRes.status, 200);
+
+    const partnerAfterRefundRes = await handleEdgeRequest(
+      new Request('https://alphatomy.elysiumforge.solutions/api/referrals/me', {
+        headers: { Authorization: `Bearer ${partnerBearer}` },
+      }),
+      env,
+    );
+    const partnerAfterRefundJson = (await partnerAfterRefundRes.json()) as {
+      summary: {
+        stats: {
+          netPaidReferrals: number;
+          reversedReferrals: number;
+          pendingPayoutCents: number;
+          reversedCents: number;
+        };
+        entries: Array<{ amountPayableCents: number; settlementStatus: string }>;
+      };
+    };
+    assert.equal(partnerAfterRefundJson.summary.stats.netPaidReferrals, 0);
+    assert.equal(partnerAfterRefundJson.summary.stats.reversedReferrals, 1);
+    assert.equal(partnerAfterRefundJson.summary.stats.pendingPayoutCents, 0);
+    assert.equal(partnerAfterRefundJson.summary.stats.reversedCents, 1600);
+    assert.equal(partnerAfterRefundJson.summary.entries[0].settlementStatus, 'reversed');
+    assert.equal(partnerAfterRefundJson.summary.entries[0].amountPayableCents, 0);
+  } finally {
+    raw.close();
+  }
+});
+
 

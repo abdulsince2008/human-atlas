@@ -37,6 +37,9 @@ export default function PricingPage({ onNavigate }: Props) {
     loading,
     busy,
     statusMessage,
+    referralCode,
+    referralAttribution,
+    clearReferralAttribution,
     refreshEntitlements,
     openCheckout,
     openPortal,
@@ -161,6 +164,39 @@ export default function PricingPage({ onNavigate }: Props) {
             </div>
           </div>
         </section>
+      )}
+
+      {(referralAttribution || referralCode) && (
+        <div
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-teal-200 bg-teal-50/60 px-4 py-3 text-xs text-teal-950"
+          role="status"
+          data-testid="pricing-referral-banner"
+        >
+          <span>
+            {referralAttribution ? (
+              <>
+                <strong>Educator Referral Active:</strong> Invited by{' '}
+                <strong>{referralAttribution.displayName}</strong>
+                {referralAttribution.institutionName
+                  ? ` (${referralAttribution.institutionName})`
+                  : ''}{' '}
+                · Code <code className="font-mono font-semibold">{referralAttribution.referralCode}</code>.
+              </>
+            ) : (
+              <>
+                <strong>Referral Code Pending Verification:</strong>{' '}
+                <code className="font-mono">{referralCode}</code>
+              </>
+            )}
+          </span>
+          <button
+            type="button"
+            onClick={clearReferralAttribution}
+            className="font-semibold text-teal-800 hover:underline"
+          >
+            Clear
+          </button>
+        </div>
       )}
 
       {statusMessage && (
@@ -511,8 +547,18 @@ export default function PricingPage({ onNavigate }: Props) {
           <p className="text-xs leading-relaxed text-slate-600">
             <ShieldCheck size={13} className="mr-1 inline text-teal-700" aria-hidden="true" />
             {BILLING_PROVIDER_DISCLOSURE} Access is granted strictly from HMAC-verified server
-            webhooks persisted durably in Cloud SQL PostgreSQL (or local SQLite in offline dev) —
-            never from client-side callbacks alone.
+            webhooks persisted durably in Cloudflare D1 (or local SQLite in offline dev) — never
+            from client-side callbacks alone.
+          </p>
+          <p className="text-xs text-slate-600">
+            Teaching classes or referring cohorts?{' '}
+            <button
+              type="button"
+              onClick={() => onNavigate('educator')}
+              className="font-semibold text-teal-800 hover:underline"
+            >
+              Generate your 20%–30% Teacher Referral Link →
+            </button>
           </p>
         </div>
 
@@ -537,8 +583,8 @@ export default function PricingPage({ onNavigate }: Props) {
               <p className="text-xs leading-relaxed text-slate-600">
                 Test full subscription provisioning, cancellation, payment failure, refund, and
                 chargeback reversals through our signed webhook verifier (
-                <code>/api/billing/webhook/whop</code>) and durable Cloud SQL billing store.
-                Disabled automatically in production builds.
+                <code>/api/billing/webhook/whop</code>) and durable billing store. Disabled
+                automatically in production builds.
               </p>
               <div className="flex flex-wrap gap-2" data-testid="sandbox-controls">
                 <button

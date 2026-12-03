@@ -8,6 +8,11 @@ import {
   type SubscriptionPlanId,
 } from '../app/ai/quota';
 import type { CommercialPlanId } from '../app/commercial/commercial-config';
+import {
+  calculateCommissionCents,
+  normalizeReferralCode,
+  type TeacherReferralProfile,
+} from '../app/commercial/referral-program';
 import type { D1Database, D1PreparedStatement } from './cf-types';
 import { randomHexId } from './edge-crypto';
 
@@ -195,6 +200,40 @@ function rowToTransaction(row: Record<string, unknown>): BillingTransactionRecor
     provisionedAt: Number(row.provisioned_at ?? 0),
     expiresAt: typeof row.expires_at === 'number' ? row.expires_at : null,
     refundedAt: typeof row.refunded_at === 'number' ? row.refunded_at : null,
+  };
+}
+
+function rowToReferralProfile(row: Record<string, unknown>): TeacherReferralProfile {
+  return {
+    affiliateId: String(row.affiliate_id),
+    accountId: String(row.account_id),
+    referralCode: String(row.referral_code),
+    displayName: String(row.display_name),
+    institutionName: row.institution_name ? String(row.institution_name) : null,
+    payoutEmail: row.payout_email ? String(row.payout_email) : null,
+    createdAt: Number(row.created_at ?? 0),
+    updatedAt: Number(row.updated_at ?? 0),
+  };
+}
+
+function rowToAffiliateEntry(row: Record<string, unknown>): AffiliateCommissionEntry {
+  return {
+    entryId: String(row.entry_id),
+    affiliateId: String(row.affiliate_id),
+    qualifyingTransactionId: String(row.qualifying_transaction_id),
+    internalCustomerId: String(row.internal_customer_id),
+    commissionBasisCents: Number(row.commission_basis_cents ?? 0),
+    commissionRateBps: Number(row.commission_rate_bps ?? 0),
+    commissionEarnedCents: Number(row.commission_earned_cents ?? 0),
+    refundAdjustmentCents: Number(row.refund_adjustment_cents ?? 0),
+    chargebackAdjustmentCents: Number(row.chargeback_adjustment_cents ?? 0),
+    amountPayableCents: Number(row.amount_payable_cents ?? 0),
+    amountPaidCents: Number(row.amount_paid_cents ?? 0),
+    settlementStatus: row.settlement_status as AffiliateCommissionEntry['settlementStatus'],
+    paymentDate: typeof row.payment_date === 'number' ? row.payment_date : null,
+    settlementReference: row.settlement_reference ? String(row.settlement_reference) : null,
+    createdAt: Number(row.created_at ?? 0),
+    updatedAt: Number(row.updated_at ?? 0),
   };
 }
 
@@ -819,6 +858,242 @@ export class D1BillingStore {
     return {
       account: (await this.getAccount(params.accountId))!,
       revokedCredits: creditsToRevoke,
+    };
+  }
+
+  async getReferralPartnerByAccount(accountId: string): Promise<TeacherReferralProfile | null> {
+    const row = await this.db
+      .prepare('SELECT * FROM teacher_referral_profiles WHERE account_id = ?')
+      .bind(accountId)
+      .first<Record<string, unknown>>();
+    return row ? rowToReferralProfile(row) : null;
+  }
+
+  async getReferralPartnerByCode(referralCode: string): Promise<TeacherReferralProfile | null> {
+    const normalized = normalizeReferralCode(referralCode);
+    if (!normalized) return null;
+    const row = await this.db
+      .prepare('SELECT * FROM teacher_referral_profiles WHERE referral_code = ?')
+      .bind(normalized)
+      .first<Record<string, unknown>>();
+    return row ? rowToReferralProfile(row) : null;
+  }
+
+  async getReferralPartnerByAffiliateId(affiliateId: string): Promise<TeacherReferralProfile | null> {
+    const row = await this.db
+      .prepare('SELECT * FROM teacher_referral_profiles WHERE affiliate_id = ?')
+      .bind(affiliateId)
+      .first<Record<string, unknown>>();
+    return row ? rowToReferralProfile(row) : null;
+  }
+
+  async upsertReferralPartner(params: {
+    accountId: string;
+    referralCode: string;
+    displayName: string;
+    institutionName?: string | null;
+    payoutEmail?: string | null;
+  }): Promise<
+    { ok: true; profile: TeacherReferralProfile } | { ok: false; code: 'CODE_TAKEN'; error: string }
+  > {
+    const existingForCode = await this.getReferralPartnerByCode(params.referralCode);
+    if (existingForCode && existingForCode.accountId !== params.accountId) {
+      return {
+        ok: false,
+        code: 'CODE_TAKEN',
+        error: `Referral code "${params.referralCode}" is already claimed by another educator.`,
+      };
+    }
+
+    const existingForAccount = await this.getReferralPartnerByAccount(params.accountId);
+    const now = Date.now();
+    const cleanName = params.displayName.trim().slice(0, 80);
+    const cleanInst = params.institutionName?.trim() ? params.institutionName.trim().slice(0, 120) : null;
+    const cleanEmail = params.payoutEmail?.trim() ? params.payoutEmail.trim().slice(0, 120) : null;
+
+    if (existingForAccount) {
+      await this.db
+        .prepare(
+          `UPDATE teacher_referral_profiles SET
+            referral_code = ?,
+            display_name = ?,
+            institution_name = ?,
+            payout_email = ?,
+            updated_at = ?
+           WHERE account_id = ?`,
+        )
+        .bind(params.referralCode, cleanName, cleanInst, cleanEmail, now, params.accountId)
+        .run();
+      return {
+        ok: true,
+        profile: (await this.getReferralPartnerByAccount(params.accountId))!,
+      };
+    }
+
+    const affiliateId = `partner_${randomHexId(10)}`;
+    await this.db
+      .prepare(
+        `INSERT INTO teacher_referral_profiles (
+          affiliate_id, account_id, referral_code, display_name, institution_name, payout_email, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .bind(
+        affiliateId,
+        params.accountId,
+        params.referralCode,
+        cleanName,
+        cleanInst,
+        cleanEmail,
+        now,
+        now,
+      )
+      .run();
+
+    return {
+      ok: true,
+      profile: (await this.getReferralPartnerByAccount(params.accountId))!,
+    };
+  }
+
+  async recordAffiliateCommissionEntry(params: {
+    affiliateId: string;
+    qualifyingTransactionId: string;
+    internalCustomerId: string;
+    commissionBasisCents: number;
+    commissionRateBps: number;
+  }): Promise<AffiliateCommissionEntry> {
+    const existing = await this.db
+      .prepare('SELECT * FROM affiliate_commission_ledger WHERE qualifying_transaction_id = ?')
+      .bind(params.qualifyingTransactionId)
+      .first<Record<string, unknown>>();
+    if (existing) {
+      return rowToAffiliateEntry(existing);
+    }
+
+    const earned = calculateCommissionCents(params.commissionBasisCents, params.commissionRateBps);
+    const entryId = `aff_${randomHexId(10)}`;
+    const now = Date.now();
+    await this.db
+      .prepare(
+        `INSERT INTO affiliate_commission_ledger (
+          entry_id, affiliate_id, qualifying_transaction_id, internal_customer_id,
+          commission_basis_cents, commission_rate_bps, commission_earned_cents,
+          refund_adjustment_cents, chargeback_adjustment_cents, amount_payable_cents,
+          amount_paid_cents, settlement_status, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, ?, 0, 'pending_payout', ?, ?)`,
+      )
+      .bind(
+        entryId,
+        params.affiliateId,
+        params.qualifyingTransactionId,
+        params.internalCustomerId,
+        params.commissionBasisCents,
+        params.commissionRateBps,
+        earned,
+        earned,
+        now,
+        now,
+      )
+      .run();
+
+    const row = await this.db
+      .prepare('SELECT * FROM affiliate_commission_ledger WHERE entry_id = ?')
+      .bind(entryId)
+      .first<Record<string, unknown>>();
+    return rowToAffiliateEntry(row!);
+  }
+
+  async applyAffiliateAdjustmentForTransaction(
+    qualifyingTransactionId: string,
+    kind: 'refund' | 'chargeback',
+  ): Promise<void> {
+    const affExisting = await this.db
+      .prepare('SELECT * FROM affiliate_commission_ledger WHERE qualifying_transaction_id = ?')
+      .bind(qualifyingTransactionId)
+      .first<Record<string, unknown>>();
+    if (!affExisting) return;
+
+    const earned = Number(affExisting.commission_earned_cents ?? 0);
+    const refundAdj = kind === 'refund' ? earned : Number(affExisting.refund_adjustment_cents ?? 0);
+    const chargebackAdj =
+      kind === 'chargeback' ? earned : Number(affExisting.chargeback_adjustment_cents ?? 0);
+    const payable = Math.max(0, earned - refundAdj - chargebackAdj);
+    await this.db
+      .prepare(
+        `UPDATE affiliate_commission_ledger SET
+          refund_adjustment_cents = ?,
+          chargeback_adjustment_cents = ?,
+          amount_payable_cents = ?,
+          settlement_status = CASE WHEN ? = 0 THEN 'reversed' ELSE settlement_status END,
+          updated_at = ?
+         WHERE entry_id = ?`,
+      )
+      .bind(refundAdj, chargebackAdj, payable, payable, Date.now(), String(affExisting.entry_id))
+      .run();
+  }
+
+  async getAffiliateLedgerEntry(
+    qualifyingTransactionId: string,
+  ): Promise<AffiliateCommissionEntry | null> {
+    const row = await this.db
+      .prepare('SELECT * FROM affiliate_commission_ledger WHERE qualifying_transaction_id = ?')
+      .bind(qualifyingTransactionId)
+      .first<Record<string, unknown>>();
+    return row ? rowToAffiliateEntry(row) : null;
+  }
+
+  async getAffiliateEntriesForPartner(
+    affiliateId: string,
+    limit = 25,
+  ): Promise<AffiliateCommissionEntry[]> {
+    const res = await this.db
+      .prepare(
+        'SELECT * FROM affiliate_commission_ledger WHERE affiliate_id = ? ORDER BY created_at DESC LIMIT ?',
+      )
+      .bind(affiliateId, limit)
+      .all<Record<string, unknown>>();
+    return (res.results ?? []).map(rowToAffiliateEntry);
+  }
+
+  async getAffiliateStatsForPartner(affiliateId: string): Promise<{
+    totalReferrals: number;
+    netPaidReferrals: number;
+    reversedReferrals: number;
+    grossBasisCents: number;
+    pendingPayoutCents: number;
+    paidOutCents: number;
+    reversedCents: number;
+  }> {
+    const res = await this.db
+      .prepare('SELECT * FROM affiliate_commission_ledger WHERE affiliate_id = ?')
+      .bind(affiliateId)
+      .all<Record<string, unknown>>();
+    const rows = (res.results ?? []).map(rowToAffiliateEntry);
+    let netPaidReferrals = 0;
+    let reversedReferrals = 0;
+    let grossBasisCents = 0;
+    let pendingPayoutCents = 0;
+    let paidOutCents = 0;
+    let reversedCents = 0;
+    for (const r of rows) {
+      grossBasisCents += r.commissionBasisCents;
+      if (r.settlementStatus === 'reversed' || r.amountPayableCents === 0) {
+        reversedReferrals += 1;
+        reversedCents += r.refundAdjustmentCents + r.chargebackAdjustmentCents;
+      } else {
+        netPaidReferrals += 1;
+        pendingPayoutCents += Math.max(0, r.amountPayableCents - r.amountPaidCents);
+        paidOutCents += r.amountPaidCents;
+      }
+    }
+    return {
+      totalReferrals: rows.length,
+      netPaidReferrals,
+      reversedReferrals,
+      grossBasisCents,
+      pendingPayoutCents,
+      paidOutCents,
+      reversedCents,
     };
   }
 

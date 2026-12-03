@@ -12,6 +12,10 @@ import {
   type SubscriptionPlanId,
 } from '../app/ai/quota';
 import type { CommercialPlanId } from '../app/commercial/commercial-config';
+import {
+  normalizeReferralCode,
+  type TeacherReferralProfile,
+} from '../app/commercial/referral-program';
 import { isCloudSqlConfigured } from '../src/db/index.ts';
 
 export type PaidTierPlanId = 'free_explorer' | 'student_plus' | 'educator_plus';
@@ -343,6 +347,20 @@ export class DurableBillingStore {
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
       );
+
+      CREATE TABLE IF NOT EXISTS teacher_referral_profiles (
+        affiliate_id TEXT PRIMARY KEY,
+        account_id TEXT NOT NULL UNIQUE REFERENCES accounts(account_id),
+        referral_code TEXT NOT NULL UNIQUE,
+        display_name TEXT NOT NULL,
+        institution_name TEXT,
+        payout_email TEXT,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_teacher_referral_code ON teacher_referral_profiles(referral_code);
+      CREATE INDEX IF NOT EXISTS idx_affiliate_ledger_affiliate ON affiliate_commission_ledger(affiliate_id, created_at DESC);
     `);
   }
 
@@ -914,6 +932,162 @@ export class DurableBillingStore {
     };
   }
 
+  private mapReferralRow(row: Record<string, unknown>): TeacherReferralProfile {
+    return {
+      affiliateId: String(row.affiliate_id),
+      accountId: String(row.account_id),
+      referralCode: String(row.referral_code),
+      displayName: String(row.display_name),
+      institutionName: row.institution_name ? String(row.institution_name) : null,
+      payoutEmail: row.payout_email ? String(row.payout_email) : null,
+      createdAt: Number(row.created_at),
+      updatedAt: Number(row.updated_at),
+    };
+  }
+
+  getReferralPartnerByAccount(accountId: string): TeacherReferralProfile | null {
+    const row = this.db
+      .prepare('SELECT * FROM teacher_referral_profiles WHERE account_id = ?')
+      .get(accountId) as Record<string, unknown> | undefined;
+    return row ? this.mapReferralRow(row) : null;
+  }
+
+  getReferralPartnerByCode(referralCode: string): TeacherReferralProfile | null {
+    const normalized = normalizeReferralCode(referralCode);
+    if (!normalized) return null;
+    const row = this.db
+      .prepare('SELECT * FROM teacher_referral_profiles WHERE referral_code = ?')
+      .get(normalized) as Record<string, unknown> | undefined;
+    return row ? this.mapReferralRow(row) : null;
+  }
+
+  getReferralPartnerByAffiliateId(affiliateId: string): TeacherReferralProfile | null {
+    const row = this.db
+      .prepare('SELECT * FROM teacher_referral_profiles WHERE affiliate_id = ?')
+      .get(affiliateId) as Record<string, unknown> | undefined;
+    return row ? this.mapReferralRow(row) : null;
+  }
+
+  upsertReferralPartner(params: {
+    accountId: string;
+    referralCode: string;
+    displayName: string;
+    institutionName?: string | null;
+    payoutEmail?: string | null;
+  }):
+    | { ok: true; profile: TeacherReferralProfile }
+    | { ok: false; code: 'CODE_TAKEN'; error: string } {
+    const existingForCode = this.getReferralPartnerByCode(params.referralCode);
+    if (existingForCode && existingForCode.accountId !== params.accountId) {
+      return {
+        ok: false,
+        code: 'CODE_TAKEN',
+        error: `Referral code "${params.referralCode}" is already claimed by another educator.`,
+      };
+    }
+
+    const existingForAccount = this.getReferralPartnerByAccount(params.accountId);
+    const now = Date.now();
+    const cleanName = params.displayName.trim().slice(0, 80);
+    const cleanInst = params.institutionName?.trim()
+      ? params.institutionName.trim().slice(0, 120)
+      : null;
+    const cleanEmail = params.payoutEmail?.trim() ? params.payoutEmail.trim().slice(0, 120) : null;
+
+    if (existingForAccount) {
+      this.db
+        .prepare(
+          `UPDATE teacher_referral_profiles SET
+            referral_code = ?,
+            display_name = ?,
+            institution_name = ?,
+            payout_email = ?,
+            updated_at = ?
+           WHERE account_id = ?`,
+        )
+        .run(params.referralCode, cleanName, cleanInst, cleanEmail, now, params.accountId);
+      return {
+        ok: true,
+        profile: this.getReferralPartnerByAccount(params.accountId)!,
+      };
+    }
+
+    const affiliateId = `partner_${crypto.randomBytes(10).toString('hex')}`;
+    this.db
+      .prepare(
+        `INSERT INTO teacher_referral_profiles (
+          affiliate_id, account_id, referral_code, display_name, institution_name, payout_email, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        affiliateId,
+        params.accountId,
+        params.referralCode,
+        cleanName,
+        cleanInst,
+        cleanEmail,
+        now,
+        now,
+      );
+
+    return {
+      ok: true,
+      profile: this.getReferralPartnerByAccount(params.accountId)!,
+    };
+  }
+
+  getAffiliateEntriesForPartner(affiliateId: string, limit = 25): AffiliateCommissionEntry[] {
+    const rows = this.db
+      .prepare(
+        'SELECT * FROM affiliate_commission_ledger WHERE affiliate_id = ? ORDER BY created_at DESC LIMIT ?',
+      )
+      .all(affiliateId, limit) as Record<string, unknown>[];
+    return rows.map((r) => this.mapAffiliateRow(r));
+  }
+
+  getAffiliateStatsForPartner(affiliateId: string): {
+    totalReferrals: number;
+    netPaidReferrals: number;
+    reversedReferrals: number;
+    grossBasisCents: number;
+    pendingPayoutCents: number;
+    paidOutCents: number;
+    reversedCents: number;
+  } {
+    const rows = (
+      this.db
+        .prepare('SELECT * FROM affiliate_commission_ledger WHERE affiliate_id = ?')
+        .all(affiliateId) as Record<string, unknown>[]
+    ).map((r) => this.mapAffiliateRow(r));
+
+    let netPaidReferrals = 0;
+    let reversedReferrals = 0;
+    let grossBasisCents = 0;
+    let pendingPayoutCents = 0;
+    let paidOutCents = 0;
+    let reversedCents = 0;
+    for (const r of rows) {
+      grossBasisCents += r.commissionBasisCents;
+      if (r.settlementStatus === 'reversed' || r.amountPayableCents === 0) {
+        reversedReferrals += 1;
+        reversedCents += r.refundAdjustmentCents + r.chargebackAdjustmentCents;
+      } else {
+        netPaidReferrals += 1;
+        pendingPayoutCents += Math.max(0, r.amountPayableCents - r.amountPaidCents);
+        paidOutCents += r.amountPaidCents;
+      }
+    }
+    return {
+      totalReferrals: rows.length,
+      netPaidReferrals,
+      reversedReferrals,
+      grossBasisCents,
+      pendingPayoutCents,
+      paidOutCents,
+      reversedCents,
+    };
+  }
+
   toLegacyAiEntitlementAccount(record: AccountBillingRecord): EntitlementAccount {
     const txs = this.getTransactionsForAccount(record.accountId, 20);
     const processedRows = this.db
@@ -1104,6 +1278,28 @@ export interface AsyncBillingStore {
     kind: 'refund' | 'chargeback',
   ): Promise<void>;
   getAffiliateLedgerEntry(qualifyingTransactionId: string): Promise<AffiliateCommissionEntry | null>;
+  getReferralPartnerByAccount(accountId: string): Promise<TeacherReferralProfile | null>;
+  getReferralPartnerByCode(referralCode: string): Promise<TeacherReferralProfile | null>;
+  getReferralPartnerByAffiliateId(affiliateId: string): Promise<TeacherReferralProfile | null>;
+  upsertReferralPartner(params: {
+    accountId: string;
+    referralCode: string;
+    displayName: string;
+    institutionName?: string | null;
+    payoutEmail?: string | null;
+  }): Promise<
+    { ok: true; profile: TeacherReferralProfile } | { ok: false; code: 'CODE_TAKEN'; error: string }
+  >;
+  getAffiliateEntriesForPartner(affiliateId: string, limit?: number): Promise<AffiliateCommissionEntry[]>;
+  getAffiliateStatsForPartner(affiliateId: string): Promise<{
+    totalReferrals: number;
+    netPaidReferrals: number;
+    reversedReferrals: number;
+    grossBasisCents: number;
+    pendingPayoutCents: number;
+    paidOutCents: number;
+    reversedCents: number;
+  }>;
   toLegacyAiEntitlementAccount(record: AccountBillingRecord): Promise<EntitlementAccount>;
   toPublicEntitlementSummary(
     record: AccountBillingRecord,
@@ -1141,6 +1337,14 @@ export function toAsyncBillingStore(store: DurableBillingStore | AsyncBillingSto
       store.applyAffiliateAdjustmentForTransaction(qualifyingTransactionId, kind),
     getAffiliateLedgerEntry: async (qualifyingTransactionId) =>
       store.getAffiliateLedgerEntry(qualifyingTransactionId),
+    getReferralPartnerByAccount: async (accountId) => store.getReferralPartnerByAccount(accountId),
+    getReferralPartnerByCode: async (referralCode) => store.getReferralPartnerByCode(referralCode),
+    getReferralPartnerByAffiliateId: async (affiliateId) =>
+      store.getReferralPartnerByAffiliateId(affiliateId),
+    upsertReferralPartner: async (params) => store.upsertReferralPartner(params),
+    getAffiliateEntriesForPartner: async (affiliateId, limit) =>
+      store.getAffiliateEntriesForPartner(affiliateId, limit),
+    getAffiliateStatsForPartner: async (affiliateId) => store.getAffiliateStatsForPartner(affiliateId),
     toLegacyAiEntitlementAccount: async (record) => store.toLegacyAiEntitlementAccount(record),
     toPublicEntitlementSummary: async (record, nowMs) =>
       store.toPublicEntitlementSummary(record, nowMs),

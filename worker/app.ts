@@ -21,6 +21,13 @@ import {
   estimateDirectorReserveCredits,
   type AiDirectorRequest,
 } from '../app/ai/presentation-director';
+import {
+  buildTeacherReferralDashboardSummary,
+  normalizeReferralCode,
+  resolveReferralTier,
+  suggestReferralCode,
+  type PublicReferralAttributionInfo,
+} from '../app/commercial/referral-program';
 import type { EdgeEnv } from './cf-types';
 import { D1BillingStore } from './d1-billing-store';
 import {
@@ -1780,6 +1787,15 @@ export async function handleEdgeRequest(request: Request, env: EdgeEnv): Promise
       }
 
       const acct = await storeOrRes.getAccount(resolved.accountId);
+      const requestedRefCode = normalizeReferralCode(body.referralCode);
+      const refPartner = requestedRefCode
+        ? await storeOrRes.getReferralPartnerByCode(requestedRefCode)
+        : null;
+      const validReferralCode =
+        refPartner && refPartner.accountId !== resolved.accountId
+          ? refPartner.referralCode
+          : null;
+
       const originHdr = request.headers.get('origin');
       const reqOrigin =
         originHdr && /^https?:\/\//i.test(originHdr)
@@ -1796,6 +1812,7 @@ export async function handleEdgeRequest(request: Request, env: EdgeEnv): Promise
           whopPlanId: priceId,
           accountId: resolved.accountId,
           firebaseUid: acct?.firebaseUid ?? null,
+          referralCode: validReferralCode,
           returnUrl,
         });
         sessionId = whopCfg.sessionId;
@@ -1823,9 +1840,11 @@ export async function handleEdgeRequest(request: Request, env: EdgeEnv): Promise
           returnUrl,
           planId,
           interval,
+          referralCode: validReferralCode,
           customData: {
             accountId: resolved.accountId,
             ...(acct?.firebaseUid ? { firebaseUid: acct.firebaseUid } : {}),
+            ...(validReferralCode ? { referralCode: validReferralCode } : {}),
           },
         },
         200,
@@ -2029,6 +2048,14 @@ export async function handleEdgeRequest(request: Request, env: EdgeEnv): Promise
 
       const scenario =
         typeof body.scenario === 'string' ? body.scenario : 'purchase_student_monthly';
+      const requestedRefCode = normalizeReferralCode(body.referralCode);
+      const refPartner = requestedRefCode
+        ? await storeOrRes.getReferralPartnerByCode(requestedRefCode)
+        : null;
+      const validReferralCode =
+        refPartner && refPartner.accountId !== resolved.accountId
+          ? refPartner.referralCode
+          : null;
       const current = (await storeOrRes.getAccount(resolved.accountId))!;
       const nowIso = new Date().toISOString();
       const plus30DaysIso = new Date(Date.now() + 30 * 86_400_000).toISOString();
@@ -2082,6 +2109,10 @@ export async function handleEdgeRequest(request: Request, env: EdgeEnv): Promise
         current.providerCustomerId ?? `ctm_sbx_${resolved.accountId.slice(5, 17)}`;
       const subId = current.providerSubscriptionId ?? `sub_sbx_${randSuffix}`;
       const lastPaidTxId = current.providerTransactionId ?? `txn_sbx_${randSuffix}`;
+      const baseCustomData = {
+        accountId: resolved.accountId,
+        ...(validReferralCode ? { referralCode: validReferralCode } : {}),
+      };
 
       let eventPayload: Record<string, unknown>;
       if (scenario === 'purchase_student_monthly' || scenario === 'purchase_student_annual') {
@@ -2096,7 +2127,7 @@ export async function handleEdgeRequest(request: Request, env: EdgeEnv): Promise
             customer_id: customerId,
             subscription_id: subId,
             currency_code: 'USD',
-            custom_data: { accountId: resolved.accountId },
+            custom_data: baseCustomData,
             billing_period: { starts_at: nowIso, ends_at: annual ? plus365DaysIso : plus30DaysIso },
             details: { totals: { total: annual ? '3999' : '499' } },
             items: [
@@ -2122,7 +2153,7 @@ export async function handleEdgeRequest(request: Request, env: EdgeEnv): Promise
             customer_id: customerId,
             subscription_id: subId,
             currency_code: 'USD',
-            custom_data: { accountId: resolved.accountId },
+            custom_data: baseCustomData,
             billing_period: { starts_at: nowIso, ends_at: annual ? plus365DaysIso : plus30DaysIso },
             details: { totals: { total: annual ? '7999' : '999' } },
             items: [
@@ -2143,7 +2174,7 @@ export async function handleEdgeRequest(request: Request, env: EdgeEnv): Promise
             status: 'completed',
             customer_id: customerId,
             currency_code: 'USD',
-            custom_data: { accountId: resolved.accountId },
+            custom_data: baseCustomData,
             details: { totals: { total: '999' } },
             items: [{ price_id: 'pri_sandbox_ai_burst', quantity: 1 }],
           },
@@ -2229,6 +2260,231 @@ export async function handleEdgeRequest(request: Request, env: EdgeEnv): Promise
       console.error('Failed to run sandbox billing simulation:', error);
       return jsonResponse(
         { ok: false, code: 'BILLING_STORE_ERROR', error: 'Unable to run sandbox simulation.' },
+        500,
+      );
+    }
+  }
+
+  // 14. GET /api/referrals/me
+  if (method === 'GET' && pathname === '/api/referrals/me') {
+    const storeOrRes = requireDatabase(env);
+    if (storeOrRes instanceof Response) return storeOrRes;
+    const secretOrRes = requireSigningSecretOrResponse(env);
+    if (secretOrRes instanceof Response) return secretOrRes;
+
+    try {
+      const resolved = await resolveAuthenticatedAccount(
+        request,
+        env,
+        storeOrRes,
+        secretOrRes,
+        true,
+      );
+      const cookieHdr = resolved.shouldSetCookie
+        ? { 'Set-Cookie': buildSessionCookieHeader(resolved.bearerToken) }
+        : undefined;
+
+      const profile = await storeOrRes.getReferralPartnerByAccount(resolved.accountId);
+      const [stats, entries] = profile
+        ? await Promise.all([
+            storeOrRes.getAffiliateStatsForPartner(profile.affiliateId),
+            storeOrRes.getAffiliateEntriesForPartner(profile.affiliateId, 25),
+          ])
+        : [null, []];
+      const snapshot = getCommercialRuntimeSnapshotEdge(env);
+      const summary = buildTeacherReferralDashboardSummary({
+        profile,
+        stats,
+        entries,
+        billingEnvironment: snapshot.seller.billingEnvironment,
+        educatorAffiliateProgrammeState: snapshot.providerReadinessState.educatorAffiliateProgramme,
+      });
+
+      return jsonResponse(
+        {
+          ok: true,
+          bearerToken: resolved.bearerToken,
+          summary,
+        },
+        200,
+        cookieHdr,
+      );
+    } catch (error) {
+      console.error('Failed to load educator referral dashboard:', error);
+      return jsonResponse(
+        { ok: false, code: 'REFERRAL_STORE_ERROR', error: 'Unable to load referral partner summary.' },
+        500,
+      );
+    }
+  }
+
+  // 15. POST /api/referrals/enroll
+  if (method === 'POST' && pathname === '/api/referrals/enroll') {
+    if (!verifySameOriginOrHeader(request)) {
+      return jsonResponse(
+        {
+          ok: false,
+          code: 'FORBIDDEN_ORIGIN',
+          error: 'Origin validation failed for referral enrollment.',
+        },
+        403,
+      );
+    }
+
+    const storeOrRes = requireDatabase(env);
+    if (storeOrRes instanceof Response) return storeOrRes;
+    const secretOrRes = requireSigningSecretOrResponse(env);
+    if (secretOrRes instanceof Response) return secretOrRes;
+
+    try {
+      const bodyResult = await readRawBodyLimited(request);
+      if (!bodyResult.ok) return bodyResult.response;
+      let body: Record<string, unknown>;
+      try {
+        body = parseJsonObjectSafe(bodyResult.rawBody);
+      } catch {
+        return jsonResponse({ ok: false, code: 'INVALID_JSON', error: 'Invalid JSON body.' }, 400);
+      }
+
+      const resolved = await resolveAuthenticatedAccount(
+        request,
+        env,
+        storeOrRes,
+        secretOrRes,
+        true,
+      );
+      const cookieHdr = resolved.shouldSetCookie
+        ? { 'Set-Cookie': buildSessionCookieHeader(resolved.bearerToken) }
+        : undefined;
+
+      const displayName = typeof body.displayName === 'string' ? body.displayName.trim() : '';
+      if (displayName.length < 2) {
+        return jsonResponse(
+          {
+            ok: false,
+            code: 'INVALID_DISPLAY_NAME',
+            error: 'Enter your educator name or department title (at least 2 characters).',
+          },
+          400,
+          cookieHdr,
+        );
+      }
+
+      const hasExplicitCode =
+        typeof body.referralCode === 'string' && body.referralCode.trim().length > 0;
+      const referralCode = hasExplicitCode
+        ? normalizeReferralCode(body.referralCode)
+        : suggestReferralCode(displayName, resolved.accountId);
+      if (!referralCode) {
+        return jsonResponse(
+          {
+            ok: false,
+            code: 'INVALID_REFERRAL_CODE',
+            error:
+              'Referral code must be 4–24 characters using letters, numbers, hyphens, or underscores (reserved words excluded).',
+          },
+          400,
+          cookieHdr,
+        );
+      }
+
+      const upsert = await storeOrRes.upsertReferralPartner({
+        accountId: resolved.accountId,
+        referralCode,
+        displayName,
+        institutionName: typeof body.institutionName === 'string' ? body.institutionName : null,
+        payoutEmail: typeof body.payoutEmail === 'string' ? body.payoutEmail : null,
+      });
+      if (!upsert.ok) {
+        return jsonResponse(
+          {
+            ok: false,
+            code: 'CODE_TAKEN',
+            error: upsert.error,
+          },
+          409,
+          cookieHdr,
+        );
+      }
+
+      const [stats, entries] = await Promise.all([
+        storeOrRes.getAffiliateStatsForPartner(upsert.profile.affiliateId),
+        storeOrRes.getAffiliateEntriesForPartner(upsert.profile.affiliateId, 25),
+      ]);
+      const snapshot = getCommercialRuntimeSnapshotEdge(env);
+      const summary = buildTeacherReferralDashboardSummary({
+        profile: upsert.profile,
+        stats,
+        entries,
+        billingEnvironment: snapshot.seller.billingEnvironment,
+        educatorAffiliateProgrammeState: snapshot.providerReadinessState.educatorAffiliateProgramme,
+      });
+
+      return jsonResponse(
+        {
+          ok: true,
+          bearerToken: resolved.bearerToken,
+          summary,
+        },
+        200,
+        cookieHdr,
+      );
+    } catch (error) {
+      console.error('Failed to enroll educator referral partner:', error);
+      return jsonResponse(
+        { ok: false, code: 'REFERRAL_STORE_ERROR', error: 'Unable to save referral partner profile.' },
+        500,
+      );
+    }
+  }
+
+  // 16. GET /api/referrals/resolve?code=...
+  if (method === 'GET' && pathname === '/api/referrals/resolve') {
+    const storeOrRes = requireDatabase(env);
+    if (storeOrRes instanceof Response) return storeOrRes;
+
+    try {
+      const codeParam = url.searchParams.get('code');
+      const normalized = normalizeReferralCode(codeParam);
+      if (!normalized) {
+        return jsonResponse(
+          {
+            ok: false,
+            code: 'INVALID_REFERRAL_CODE',
+            error: 'Provide a valid 4–24 character referral code.',
+          },
+          400,
+        );
+      }
+
+      const partner = await storeOrRes.getReferralPartnerByCode(normalized);
+      if (!partner) {
+        return jsonResponse(
+          {
+            ok: false,
+            code: 'REFERRAL_NOT_FOUND',
+            error: `Referral code "${normalized}" was not found.`,
+          },
+          404,
+        );
+      }
+
+      const stats = await storeOrRes.getAffiliateStatsForPartner(partner.affiliateId);
+      const tier = resolveReferralTier(stats.netPaidReferrals);
+      const referral: PublicReferralAttributionInfo = {
+        referralCode: partner.referralCode,
+        affiliateId: partner.affiliateId,
+        displayName: partner.displayName,
+        institutionName: partner.institutionName,
+        tierLabel: tier.label,
+        commissionRatePercent: tier.ratePercent,
+      };
+
+      return jsonResponse({ ok: true, referral }, 200);
+    } catch (error) {
+      console.error('Failed to resolve referral code:', error);
+      return jsonResponse(
+        { ok: false, code: 'REFERRAL_STORE_ERROR', error: 'Unable to resolve referral code.' },
         500,
       );
     }

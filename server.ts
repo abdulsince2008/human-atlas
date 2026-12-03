@@ -7,6 +7,13 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import { toPublicQuotaSummary, type SubscriptionPlanId, type VerifiedPaymentEvent } from './app/ai/quota';
 import type { AiExplorerContext } from './app/ai/navigator-contract';
 import {
+  buildTeacherReferralDashboardSummary,
+  normalizeReferralCode,
+  resolveReferralTier,
+  suggestReferralCode,
+  type PublicReferralAttributionInfo,
+} from './app/commercial/referral-program';
+import {
   AI_MODEL_NAME,
   applyVerifiedPaymentToLedger,
   defaultBillingAdapter,
@@ -783,6 +790,15 @@ async function startServer() {
 
       const store = await getAsyncBillingStore();
       const acct = await store.getAccount(resolved.accountId);
+      const requestedRefCode = normalizeReferralCode(body.referralCode);
+      const refPartner = requestedRefCode
+        ? await store.getReferralPartnerByCode(requestedRefCode)
+        : null;
+      const validReferralCode =
+        refPartner && refPartner.accountId !== resolved.accountId
+          ? refPartner.referralCode
+          : null;
+
       const reqOrigin =
         typeof req.headers.origin === 'string' && /^https?:\/\//i.test(req.headers.origin)
           ? req.headers.origin
@@ -798,6 +814,7 @@ async function startServer() {
           whopPlanId: priceId,
           accountId: resolved.accountId,
           firebaseUid: acct?.firebaseUid ?? null,
+          referralCode: validReferralCode,
           returnUrl,
         });
         sessionId = whopCfg.sessionId;
@@ -824,9 +841,11 @@ async function startServer() {
         returnUrl,
         planId,
         interval,
+        referralCode: validReferralCode,
         customData: {
           accountId: resolved.accountId,
           ...(acct?.firebaseUid ? { firebaseUid: acct.firebaseUid } : {}),
+          ...(validReferralCode ? { referralCode: validReferralCode } : {}),
         },
       });
     } catch (error) {
@@ -938,7 +957,15 @@ async function startServer() {
 
       const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
       const scenario = typeof body.scenario === 'string' ? body.scenario : 'purchase_student_monthly';
+      const requestedRefCode = normalizeReferralCode(body.referralCode);
       const store = await getAsyncBillingStore();
+      const refPartner = requestedRefCode
+        ? await store.getReferralPartnerByCode(requestedRefCode)
+        : null;
+      const validReferralCode =
+        refPartner && refPartner.accountId !== resolved.accountId
+          ? refPartner.referralCode
+          : null;
       const current = (await store.getAccount(resolved.accountId))!;
     const nowIso = new Date().toISOString();
     const plus30DaysIso = new Date(Date.now() + 30 * 86_400_000).toISOString();
@@ -991,6 +1018,10 @@ async function startServer() {
     const customerId = current.providerCustomerId ?? `ctm_sbx_${resolved.accountId.slice(5, 17)}`;
     const subId = current.providerSubscriptionId ?? `sub_sbx_${randSuffix}`;
     const lastPaidTxId = current.providerTransactionId ?? `txn_sbx_${randSuffix}`;
+    const baseCustomData = {
+      accountId: resolved.accountId,
+      ...(validReferralCode ? { referralCode: validReferralCode } : {}),
+    };
 
     let eventPayload: Record<string, unknown>;
     if (scenario === 'purchase_student_monthly' || scenario === 'purchase_student_annual') {
@@ -1005,7 +1036,7 @@ async function startServer() {
           customer_id: customerId,
           subscription_id: subId,
           currency_code: 'USD',
-          custom_data: { accountId: resolved.accountId },
+          custom_data: baseCustomData,
           billing_period: { starts_at: nowIso, ends_at: annual ? plus365DaysIso : plus30DaysIso },
           details: { totals: { total: annual ? '3999' : '499' } },
           items: [
@@ -1028,7 +1059,7 @@ async function startServer() {
           customer_id: customerId,
           subscription_id: subId,
           currency_code: 'USD',
-          custom_data: { accountId: resolved.accountId },
+          custom_data: baseCustomData,
           billing_period: { starts_at: nowIso, ends_at: annual ? plus365DaysIso : plus30DaysIso },
           details: { totals: { total: annual ? '7999' : '999' } },
           items: [
@@ -1049,7 +1080,7 @@ async function startServer() {
           status: 'completed',
           customer_id: customerId,
           currency_code: 'USD',
-          custom_data: { accountId: resolved.accountId },
+          custom_data: baseCustomData,
           details: { totals: { total: '999' } },
           items: [{ price_id: 'pri_sandbox_ai_burst', quantity: 1 }],
         },
@@ -1127,6 +1158,160 @@ async function startServer() {
     }
   });
 
+  // ---------------------------------------------------------------------------
+  // Teacher 20-30% Referral & Partner Program API
+  // ---------------------------------------------------------------------------
+
+  app.get('/api/referrals/me', async (req, res) => {
+    try {
+      const resolved = await resolveAuthenticatedAccountWithFirebase(req);
+      if (resolved.shouldSetCookie) {
+        setSessionCookie(res, resolved.bearerToken);
+      }
+      const store = await getAsyncBillingStore();
+      const profile = await store.getReferralPartnerByAccount(resolved.accountId);
+      const [stats, entries] = profile
+        ? await Promise.all([
+            store.getAffiliateStatsForPartner(profile.affiliateId),
+            store.getAffiliateEntriesForPartner(profile.affiliateId, 25),
+          ])
+        : [null, []];
+      const snapshot = getCommercialRuntimeSnapshot();
+      const summary = buildTeacherReferralDashboardSummary({
+        profile,
+        stats,
+        entries,
+        billingEnvironment: snapshot.seller.billingEnvironment,
+        educatorAffiliateProgrammeState: snapshot.providerReadinessState.educatorAffiliateProgramme,
+      });
+
+      res.json({
+        ok: true,
+        bearerToken: resolved.bearerToken,
+        summary,
+      });
+    } catch (error) {
+      console.error('Failed to load educator referral dashboard:', error);
+      res.status(500).json({ ok: false, code: 'REFERRAL_STORE_ERROR', error: 'Unable to load referral partner summary.' });
+    }
+  });
+
+  app.post('/api/referrals/enroll', verifySameOriginOrHeader, async (req, res) => {
+    try {
+      const resolved = await resolveAuthenticatedAccountWithFirebase(req);
+      if (resolved.shouldSetCookie) {
+        setSessionCookie(res, resolved.bearerToken);
+      }
+
+      const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+      const displayName = typeof body.displayName === 'string' ? body.displayName.trim() : '';
+      if (displayName.length < 2) {
+        res.status(400).json({
+          ok: false,
+          code: 'INVALID_DISPLAY_NAME',
+          error: 'Enter your educator name or department title (at least 2 characters).',
+        });
+        return;
+      }
+
+      const hasExplicitCode =
+        typeof body.referralCode === 'string' && body.referralCode.trim().length > 0;
+      const referralCode = hasExplicitCode
+        ? normalizeReferralCode(body.referralCode)
+        : suggestReferralCode(displayName, resolved.accountId);
+      if (!referralCode) {
+        res.status(400).json({
+          ok: false,
+          code: 'INVALID_REFERRAL_CODE',
+          error:
+            'Referral code must be 4–24 characters using letters, numbers, hyphens, or underscores (reserved words excluded).',
+        });
+        return;
+      }
+
+      const store = await getAsyncBillingStore();
+      const upsert = await store.upsertReferralPartner({
+        accountId: resolved.accountId,
+        referralCode,
+        displayName,
+        institutionName: typeof body.institutionName === 'string' ? body.institutionName : null,
+        payoutEmail: typeof body.payoutEmail === 'string' ? body.payoutEmail : null,
+      });
+      if (!upsert.ok) {
+        res.status(409).json({
+          ok: false,
+          code: 'CODE_TAKEN',
+          error: upsert.error,
+        });
+        return;
+      }
+
+      const [stats, entries] = await Promise.all([
+        store.getAffiliateStatsForPartner(upsert.profile.affiliateId),
+        store.getAffiliateEntriesForPartner(upsert.profile.affiliateId, 25),
+      ]);
+      const snapshot = getCommercialRuntimeSnapshot();
+      const summary = buildTeacherReferralDashboardSummary({
+        profile: upsert.profile,
+        stats,
+        entries,
+        billingEnvironment: snapshot.seller.billingEnvironment,
+        educatorAffiliateProgrammeState: snapshot.providerReadinessState.educatorAffiliateProgramme,
+      });
+
+      res.json({
+        ok: true,
+        bearerToken: resolved.bearerToken,
+        summary,
+      });
+    } catch (error) {
+      console.error('Failed to enroll educator referral partner:', error);
+      res.status(500).json({ ok: false, code: 'REFERRAL_STORE_ERROR', error: 'Unable to save referral partner profile.' });
+    }
+  });
+
+  app.get('/api/referrals/resolve', async (req, res) => {
+    try {
+      const codeParam = typeof req.query.code === 'string' ? req.query.code : null;
+      const normalized = normalizeReferralCode(codeParam);
+      if (!normalized) {
+        res.status(400).json({
+          ok: false,
+          code: 'INVALID_REFERRAL_CODE',
+          error: 'Provide a valid 4–24 character referral code.',
+        });
+        return;
+      }
+
+      const store = await getAsyncBillingStore();
+      const partner = await store.getReferralPartnerByCode(normalized);
+      if (!partner) {
+        res.status(404).json({
+          ok: false,
+          code: 'REFERRAL_NOT_FOUND',
+          error: `Referral code "${normalized}" was not found.`,
+        });
+        return;
+      }
+
+      const stats = await store.getAffiliateStatsForPartner(partner.affiliateId);
+      const tier = resolveReferralTier(stats.netPaidReferrals);
+      const referral: PublicReferralAttributionInfo = {
+        referralCode: partner.referralCode,
+        affiliateId: partner.affiliateId,
+        displayName: partner.displayName,
+        institutionName: partner.institutionName,
+        tierLabel: tier.label,
+        commissionRatePercent: tier.ratePercent,
+      };
+
+      res.json({ ok: true, referral });
+    } catch (error) {
+      console.error('Failed to resolve referral code:', error);
+      res.status(500).json({ ok: false, code: 'REFERRAL_STORE_ERROR', error: 'Unable to resolve referral code.' });
+    }
+  });
+
   // Transparent .bin -> .bin.gz fallback so stripped deployment bundles serve legacy .bin URLs cleanly
   app.get('/models/{*modelPath}', (req, res, next) => {
     const reqPath = req.path;
@@ -1177,8 +1362,26 @@ async function startServer() {
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true, hmr: false },
+      server: { middlewareMode: true, hmr: false, ws: false },
       appType: 'spa',
+    });
+    app.get('/@vite/client', async (_req, res, next) => {
+      try {
+        const result = await vite.transformRequest('/@vite/client');
+        if (!result?.code) {
+          next();
+          return;
+        }
+        const patchedCode = result.code.replace(
+          /const transport = normalizeModuleRunnerTransport\(\(\(\) => \{[\s\S]*?\}\)\(\)\);/,
+          'const transport = normalizeModuleRunnerTransport({ async connect() {}, async disconnect() {}, send() {} });',
+        );
+        res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-cache');
+        res.send(patchedCode);
+      } catch {
+        next();
+      }
     });
     app.use(vite.middlewares);
   } else {

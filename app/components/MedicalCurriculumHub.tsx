@@ -1435,7 +1435,8 @@ export default function MedicalCurriculumHub({
                           );
                           return (
                             <Persistent3DPane
-                              atlas={effectiveAtlas}
+                              atlas={atlas}
+                              effectiveAtlas={effectiveAtlas}
                               matchedPartIds={partIds}
                               anatomySex={state.preferredSex}
                               onSexChange={setPreferredSex}

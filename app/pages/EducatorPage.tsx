@@ -3,6 +3,7 @@ import type { CanonicalSystemId } from '../anatomy-systems';
 import { useBilling } from '../components/BillingContext';
 import EducatorToolkitPanel from '../components/EducatorToolkitPanel';
 import TeacherClassroomPanel from '../components/TeacherClassroomPanel';
+import TeacherReferralPanel from '../components/TeacherReferralPanel';
 import type { AppRoute } from '../components/SiteHeader';
 import type { CurriculumAuthorityId, EducationDomainId } from '../education/education-types';
 
@@ -92,6 +93,15 @@ export default function EducatorPage({
         <div className="flex flex-wrap gap-3">
           <button
             type="button"
+            onClick={() =>
+              document.getElementById('referrals')?.scrollIntoView({ behavior: 'smooth' })
+            }
+            className="font-semibold text-teal-800 hover:underline"
+          >
+            20–30% Teacher Referrals ↓
+          </button>
+          <button
+            type="button"
             onClick={() => onNavigate('pricing')}
             className="font-semibold text-teal-800 hover:underline"
           >
@@ -106,6 +116,8 @@ export default function EducatorPage({
           </button>
         </div>
       </div>
+
+      <TeacherReferralPanel />
 
       <TeacherClassroomPanel />
 

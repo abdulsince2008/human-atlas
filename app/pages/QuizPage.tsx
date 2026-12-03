@@ -396,7 +396,8 @@ export default function QuizPage({ atlas = null, onInspectConcept, onOpenStudyCo
                   {showInline3D && (
                     <div className="mt-3">
                       <Persistent3DPane
-                        atlas={effectiveAtlas}
+                        atlas={atlas}
+                        effectiveAtlas={effectiveAtlas}
                         matchedPartIds={postAnswerContext.matchedPartIds}
                         anatomySex={studyState.preferredSex}
                         onSexChange={setPreferredSex}

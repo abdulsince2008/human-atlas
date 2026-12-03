@@ -111,6 +111,20 @@ export const affiliateCommissionLedger = pgTable('affiliate_commission_ledger', 
   updatedAt: bigint('updated_at', { mode: 'number' }).notNull(),
 });
 
+export const teacherReferralProfiles = pgTable('teacher_referral_profiles', {
+  affiliateId: text('affiliate_id').primaryKey(),
+  accountId: text('account_id')
+    .notNull()
+    .unique()
+    .references(() => billingAccounts.accountId),
+  referralCode: text('referral_code').notNull().unique(),
+  displayName: text('display_name').notNull(),
+  institutionName: text('institution_name'),
+  payoutEmail: text('payout_email'),
+  createdAt: bigint('created_at', { mode: 'number' }).notNull(),
+  updatedAt: bigint('updated_at', { mode: 'number' }).notNull(),
+});
+
 export const billingAccountsRelations = relations(billingAccounts, ({ many }) => ({
   transactions: many(billingTransactions),
 }));

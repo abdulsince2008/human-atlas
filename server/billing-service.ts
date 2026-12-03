@@ -8,6 +8,11 @@ import {
   type CommercialRuntimeSnapshot,
 } from '../app/commercial/commercial-config';
 import {
+  canAttributeReferral,
+  normalizeReferralCode,
+  resolveReferralTier,
+} from '../app/commercial/referral-program';
+import {
   toAsyncBillingStore,
   type AsyncBillingStore,
   type DurableBillingStore,
@@ -775,6 +780,39 @@ export async function verifyAndProcessBillingWebhook(params: {
       });
     }
 
+    const rawRefCode =
+      typeof customData.referralCode === 'string'
+        ? customData.referralCode
+        : typeof customData.referral_code === 'string'
+          ? customData.referral_code
+          : typeof customData.ref === 'string'
+            ? customData.ref
+            : typeof data.referralCode === 'string'
+              ? data.referralCode
+              : null;
+    const cleanRefCode = normalizeReferralCode(rawRefCode);
+    if (cleanRefCode && totalMinor > 0) {
+      const partner = await store.getReferralPartnerByCode(cleanRefCode);
+      if (
+        partner &&
+        canAttributeReferral({
+          partnerAccountId: partner.accountId,
+          buyerAccountId: account.accountId,
+          amountCents: totalMinor,
+        }).ok
+      ) {
+        const partnerStats = await store.getAffiliateStatsForPartner(partner.affiliateId);
+        const partnerTier = resolveReferralTier(partnerStats.netPaidReferrals);
+        await store.recordAffiliateCommissionEntry({
+          affiliateId: partner.affiliateId,
+          qualifyingTransactionId: providerTransactionId || eventId,
+          internalCustomerId: account.accountId,
+          commissionBasisCents: totalMinor,
+          commissionRateBps: partnerTier.rateBps,
+        });
+      }
+    }
+
     await store.recordProcessedWebhookEvent({
       eventId,
       eventType,
@@ -1097,6 +1135,7 @@ export async function createWhopCheckoutConfiguration(params: {
   whopPlanId: string;
   accountId: string;
   firebaseUid?: string | null;
+  referralCode?: string | null;
   returnUrl?: string | null;
 }): Promise<{ sessionId: string | null; purchaseUrl: string | null }> {
   const apiKey = envStr('BILLING_API_KEY');
@@ -1110,6 +1149,10 @@ export async function createWhopCheckoutConfiguration(params: {
   };
   if (params.firebaseUid) {
     metadata.firebaseUid = params.firebaseUid;
+  }
+  const cleanRef = normalizeReferralCode(params.referralCode);
+  if (cleanRef) {
+    metadata.referralCode = cleanRef;
   }
 
   try {

@@ -1,12 +1,17 @@
 import crypto from 'node:crypto';
 import { desc, eq } from 'drizzle-orm';
 import { AI_SUBSCRIPTION_PLANS, type EntitlementAccount, type SubscriptionPlanId } from '../app/ai/quota';
+import {
+  normalizeReferralCode,
+  type TeacherReferralProfile,
+} from '../app/commercial/referral-program';
 import { getDb } from '../src/db/index.ts';
 import {
   affiliateCommissionLedger,
   billingAccounts,
   billingTransactions,
   processedWebhookEvents,
+  teacherReferralProfiles,
 } from '../src/db/schema.ts';
 import {
   buildLegacyAiEntitlementAccount,
@@ -767,6 +772,197 @@ export class PostgresBillingStore implements AsyncBillingStore {
       return rows[0] ? mapAffiliateRow(rows[0]) : null;
     } catch (error) {
       this.wrapError('getAffiliateLedgerEntry', error);
+    }
+  }
+
+  private mapReferralRow(
+    row: typeof teacherReferralProfiles.$inferSelect,
+  ): TeacherReferralProfile {
+    return {
+      affiliateId: row.affiliateId,
+      accountId: row.accountId,
+      referralCode: row.referralCode,
+      displayName: row.displayName,
+      institutionName: row.institutionName ?? null,
+      payoutEmail: row.payoutEmail ?? null,
+      createdAt: row.createdAt,
+      updatedAt: row.updatedAt,
+    };
+  }
+
+  async getReferralPartnerByAccount(accountId: string): Promise<TeacherReferralProfile | null> {
+    try {
+      const db = getDb();
+      const rows = await db
+        .select()
+        .from(teacherReferralProfiles)
+        .where(eq(teacherReferralProfiles.accountId, accountId))
+        .limit(1);
+      return rows[0] ? this.mapReferralRow(rows[0]) : null;
+    } catch (error) {
+      this.wrapError('getReferralPartnerByAccount', error);
+    }
+  }
+
+  async getReferralPartnerByCode(referralCode: string): Promise<TeacherReferralProfile | null> {
+    const normalized = normalizeReferralCode(referralCode);
+    if (!normalized) return null;
+    try {
+      const db = getDb();
+      const rows = await db
+        .select()
+        .from(teacherReferralProfiles)
+        .where(eq(teacherReferralProfiles.referralCode, normalized))
+        .limit(1);
+      return rows[0] ? this.mapReferralRow(rows[0]) : null;
+    } catch (error) {
+      this.wrapError('getReferralPartnerByCode', error);
+    }
+  }
+
+  async getReferralPartnerByAffiliateId(
+    affiliateId: string,
+  ): Promise<TeacherReferralProfile | null> {
+    try {
+      const db = getDb();
+      const rows = await db
+        .select()
+        .from(teacherReferralProfiles)
+        .where(eq(teacherReferralProfiles.affiliateId, affiliateId))
+        .limit(1);
+      return rows[0] ? this.mapReferralRow(rows[0]) : null;
+    } catch (error) {
+      this.wrapError('getReferralPartnerByAffiliateId', error);
+    }
+  }
+
+  async upsertReferralPartner(params: {
+    accountId: string;
+    referralCode: string;
+    displayName: string;
+    institutionName?: string | null;
+    payoutEmail?: string | null;
+  }): Promise<
+    { ok: true; profile: TeacherReferralProfile } | { ok: false; code: 'CODE_TAKEN'; error: string }
+  > {
+    try {
+      const existingForCode = await this.getReferralPartnerByCode(params.referralCode);
+      if (existingForCode && existingForCode.accountId !== params.accountId) {
+        return {
+          ok: false,
+          code: 'CODE_TAKEN',
+          error: `Referral code "${params.referralCode}" is already claimed by another educator.`,
+        };
+      }
+
+      const db = getDb();
+      const existingForAccount = await this.getReferralPartnerByAccount(params.accountId);
+      const now = Date.now();
+      const cleanName = params.displayName.trim().slice(0, 80);
+      const cleanInst = params.institutionName?.trim()
+        ? params.institutionName.trim().slice(0, 120)
+        : null;
+      const cleanEmail = params.payoutEmail?.trim() ? params.payoutEmail.trim().slice(0, 120) : null;
+
+      if (existingForAccount) {
+        const updated = await db
+          .update(teacherReferralProfiles)
+          .set({
+            referralCode: params.referralCode,
+            displayName: cleanName,
+            institutionName: cleanInst,
+            payoutEmail: cleanEmail,
+            updatedAt: now,
+          })
+          .where(eq(teacherReferralProfiles.accountId, params.accountId))
+          .returning();
+        return { ok: true, profile: this.mapReferralRow(updated[0]) };
+      }
+
+      const affiliateId = `partner_${crypto.randomBytes(10).toString('hex')}`;
+      const inserted = await db
+        .insert(teacherReferralProfiles)
+        .values({
+          affiliateId,
+          accountId: params.accountId,
+          referralCode: params.referralCode,
+          displayName: cleanName,
+          institutionName: cleanInst,
+          payoutEmail: cleanEmail,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .returning();
+      return { ok: true, profile: this.mapReferralRow(inserted[0]) };
+    } catch (error) {
+      this.wrapError('upsertReferralPartner', error);
+    }
+  }
+
+  async getAffiliateEntriesForPartner(
+    affiliateId: string,
+    limit = 25,
+  ): Promise<AffiliateCommissionEntry[]> {
+    try {
+      const db = getDb();
+      const rows = await db
+        .select()
+        .from(affiliateCommissionLedger)
+        .where(eq(affiliateCommissionLedger.affiliateId, affiliateId))
+        .orderBy(desc(affiliateCommissionLedger.createdAt))
+        .limit(limit);
+      return rows.map(mapAffiliateRow);
+    } catch (error) {
+      this.wrapError('getAffiliateEntriesForPartner', error);
+    }
+  }
+
+  async getAffiliateStatsForPartner(affiliateId: string): Promise<{
+    totalReferrals: number;
+    netPaidReferrals: number;
+    reversedReferrals: number;
+    grossBasisCents: number;
+    pendingPayoutCents: number;
+    paidOutCents: number;
+    reversedCents: number;
+  }> {
+    try {
+      const db = getDb();
+      const rows = (
+        await db
+          .select()
+          .from(affiliateCommissionLedger)
+          .where(eq(affiliateCommissionLedger.affiliateId, affiliateId))
+      ).map(mapAffiliateRow);
+
+      let netPaidReferrals = 0;
+      let reversedReferrals = 0;
+      let grossBasisCents = 0;
+      let pendingPayoutCents = 0;
+      let paidOutCents = 0;
+      let reversedCents = 0;
+      for (const r of rows) {
+        grossBasisCents += r.commissionBasisCents;
+        if (r.settlementStatus === 'reversed' || r.amountPayableCents === 0) {
+          reversedReferrals += 1;
+          reversedCents += r.refundAdjustmentCents + r.chargebackAdjustmentCents;
+        } else {
+          netPaidReferrals += 1;
+          pendingPayoutCents += Math.max(0, r.amountPayableCents - r.amountPaidCents);
+          paidOutCents += r.amountPaidCents;
+        }
+      }
+      return {
+        totalReferrals: rows.length,
+        netPaidReferrals,
+        reversedReferrals,
+        grossBasisCents,
+        pendingPayoutCents,
+        paidOutCents,
+        reversedCents,
+      };
+    } catch (error) {
+      this.wrapError('getAffiliateStatsForPartner', error);
     }
   }
 

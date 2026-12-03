@@ -1551,12 +1551,14 @@ export default function PresentationStudioPage({
                 ref={stageHostRef}
                 className="relative h-[440px] w-full sm:h-[500px]"
               >
-                {effectiveAtlas && compiledSceneState ? (
+                {atlas && compiledSceneState ? (
                   <AnatomyScene
-                    atlas={effectiveAtlas}
+                    atlas={atlas}
                     state={compiledSceneState}
                     onSelect={(partId) => {
-                      const part = effectiveAtlas.parts.find((p) => p.id === partId);
+                      const part =
+                        effectiveAtlas?.parts.find((p) => p.id === partId) ??
+                        atlas.parts.find((p) => p.id === partId);
                       if (part?.conceptId) {
                         setStatusMessage(
                           `Selected 3D structure: ${part.name} (${part.conceptId})`,
@@ -1572,11 +1574,11 @@ export default function PresentationStudioPage({
                   </div>
                 )}
 
-                {loadProgress > 0 && loadProgress < 1 && (
+                {loadProgress > 0 && loadProgress < 100 && (
                   <div className="pointer-events-none absolute inset-x-0 top-0 h-1 bg-slate-200">
                     <div
                       className="h-full bg-teal-600 transition-all"
-                      style={{ width: `${Math.round(loadProgress * 100)}%` }}
+                      style={{ width: `${Math.min(100, Math.max(0, Math.round(loadProgress)))}%` }}
                     />
                   </div>
                 )}
@@ -1605,25 +1607,29 @@ export default function PresentationStudioPage({
                 {activeStep && activeStep.annotations.length > 0 && (
                   <div className="absolute right-3 top-3 flex max-w-[280px] flex-col gap-2">
                     {activeStep.annotations.slice(0, 4).map((ann) => {
-                      const borderTone =
+                      const dotTone =
                         ann.tone === 'vessel'
-                          ? 'border-l-red-500'
+                          ? 'bg-red-400'
                           : ann.tone === 'nerve'
-                            ? 'border-l-yellow-400'
+                            ? 'bg-yellow-300'
                             : ann.tone === 'clinical'
-                              ? 'border-l-orange-500'
+                              ? 'bg-orange-400'
                               : ann.tone === 'warning'
-                                ? 'border-l-amber-400'
-                                : 'border-l-teal-400';
+                                ? 'bg-amber-400'
+                                : 'bg-teal-400';
                       const hasAnchor = Boolean(ann.anchorConceptId);
                       return (
                         <div
                           key={ann.id}
-                          className={`rounded-md border-l-4 ${borderTone} bg-slate-900/82 px-2.5 py-2 text-white shadow-sm backdrop-blur-none`}
+                          className="rounded-md border border-slate-700/80 bg-slate-900/85 px-2.5 py-2 text-white shadow-sm backdrop-blur-none"
                         >
                           <div className="flex items-center justify-between gap-2">
-                            <span className="text-xs font-semibold leading-tight">
-                              {ann.label}
+                            <span className="flex items-center gap-1.5 text-xs font-semibold leading-tight">
+                              <span
+                                className={`h-2 w-2 shrink-0 rounded-full ${dotTone}`}
+                                aria-hidden="true"
+                              />
+                              <span>{ann.label}</span>
                             </span>
                             {hasAnchor ? (
                               <button

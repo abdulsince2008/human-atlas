@@ -12,6 +12,12 @@ import {
   getDefaultCommercialRuntimeSnapshot,
   type CommercialRuntimeSnapshot,
 } from '../commercial/commercial-config';
+import {
+  extractReferralCodeFromLocation,
+  normalizeReferralCode,
+  type PublicReferralAttributionInfo,
+  type TeacherReferralDashboardSummary,
+} from '../commercial/referral-program';
 import type { PublicBillingEntitlementSummary } from '../../server/billing-store';
 import { useFirebase } from './FirebaseContext';
 import WhopCheckoutModal, { type ActiveWhopCheckout } from './WhopCheckoutModal';
@@ -27,6 +33,13 @@ export type SandboxScenario =
   | 'refund'
   | 'chargeback';
 
+interface EnrollPartnerInput {
+  displayName: string;
+  institutionName?: string;
+  referralCode?: string;
+  payoutEmail?: string;
+}
+
 interface BillingContextValue {
   config: CommercialRuntimeSnapshot;
   clientToken: string | null;
@@ -35,7 +48,16 @@ interface BillingContextValue {
   loading: boolean;
   busy: boolean;
   statusMessage: string | null;
+  referralCode: string | null;
+  referralAttribution: PublicReferralAttributionInfo | null;
+  referralDashboard: TeacherReferralDashboardSummary | null;
+  referralLoading: boolean;
   refreshEntitlements: () => Promise<void>;
+  refreshReferralDashboard: () => Promise<void>;
+  enrollReferralPartner: (
+    input: EnrollPartnerInput,
+  ) => Promise<{ ok: boolean; error?: string }>;
+  clearReferralAttribution: () => void;
   openCheckout: (
     planId: 'student_plus' | 'educator_plus' | 'student_monthly' | 'exam_prep_pack',
     interval: 'monthly' | 'annual' | 'none',
@@ -43,6 +65,26 @@ interface BillingContextValue {
   openPortal: () => Promise<void>;
   simulateSandboxEvent: (scenario: SandboxScenario) => Promise<void>;
   clearStatusMessage: () => void;
+}
+
+const REFERRAL_STORAGE_KEY = 'a360_referral_code_v1';
+
+function readStoredReferralCode(): string | null {
+  if (typeof window === 'undefined') return null;
+  const fromUrl = extractReferralCodeFromLocation(window.location.search, window.location.hash);
+  if (fromUrl) {
+    try {
+      window.localStorage.setItem(REFERRAL_STORAGE_KEY, fromUrl);
+    } catch {
+      // Ignore storage quota / private mode
+    }
+    return fromUrl;
+  }
+  try {
+    return normalizeReferralCode(window.localStorage.getItem(REFERRAL_STORAGE_KEY));
+  } catch {
+    return null;
+  }
 }
 
 const BillingContext = createContext<BillingContextValue | null>(null);
@@ -60,6 +102,13 @@ export function BillingProvider({ children }: { children: ReactNode }) {
   const [busy, setBusy] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [activeCheckout, setActiveCheckout] = useState<ActiveWhopCheckout | null>(null);
+
+  const [referralCode, setReferralCode] = useState<string | null>(() => readStoredReferralCode());
+  const [referralAttribution, setReferralAttribution] =
+    useState<PublicReferralAttributionInfo | null>(null);
+  const [referralDashboard, setReferralDashboard] =
+    useState<TeacherReferralDashboardSummary | null>(null);
+  const [referralLoading, setReferralLoading] = useState(false);
 
   const buildHeaders = useCallback(
     async (withJson = false): Promise<Record<string, string>> => {
@@ -82,6 +131,118 @@ export function BillingProvider({ children }: { children: ReactNode }) {
       return headers;
     },
     [bearerToken, user, isVerifiedUser],
+  );
+
+  // Sync URL ?ref= capture across SPA navigation
+  useEffect(() => {
+    const syncRefFromUrl = () => {
+      const urlCode = extractReferralCodeFromLocation(window.location.search, window.location.hash);
+      if (urlCode) {
+        setReferralCode(urlCode);
+        try {
+          window.localStorage.setItem(REFERRAL_STORAGE_KEY, urlCode);
+        } catch {
+          // Ignore
+        }
+      }
+    };
+    window.addEventListener('hashchange', syncRefFromUrl);
+    window.addEventListener('popstate', syncRefFromUrl);
+    return () => {
+      window.removeEventListener('hashchange', syncRefFromUrl);
+      window.removeEventListener('popstate', syncRefFromUrl);
+    };
+  }, []);
+
+  // Resolve active buyer referral code from server
+  useEffect(() => {
+    if (!referralCode) {
+      setReferralAttribution(null);
+      return;
+    }
+    let cancelled = false;
+    fetch(`/api/referrals/resolve?code=${encodeURIComponent(referralCode)}`)
+      .then(async (res) => {
+        if (!res.ok) return null;
+        const data = (await res.json()) as {
+          ok?: boolean;
+          referral?: PublicReferralAttributionInfo;
+        };
+        return data.ok && data.referral ? data.referral : null;
+      })
+      .then((info) => {
+        if (cancelled) return;
+        if (info) {
+          setReferralAttribution(info);
+        } else {
+          setReferralAttribution(null);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setReferralAttribution(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [referralCode]);
+
+  const clearReferralAttribution = useCallback(() => {
+    setReferralCode(null);
+    setReferralAttribution(null);
+    try {
+      window.localStorage.removeItem(REFERRAL_STORAGE_KEY);
+    } catch {
+      // Ignore
+    }
+  }, []);
+
+  const refreshReferralDashboard = useCallback(async () => {
+    setReferralLoading(true);
+    try {
+      const res = await fetch('/api/referrals/me', { headers: await buildHeaders(false) });
+      if (!res.ok) return;
+      const data = (await res.json()) as {
+        ok?: boolean;
+        bearerToken?: string;
+        summary?: TeacherReferralDashboardSummary;
+      };
+      if (data.bearerToken) setBearerToken(data.bearerToken);
+      if (data.summary) setReferralDashboard(data.summary);
+    } catch {
+      // Non-fatal in static/offline preview
+    } finally {
+      setReferralLoading(false);
+    }
+  }, [buildHeaders]);
+
+  const enrollReferralPartner = useCallback(
+    async (input: EnrollPartnerInput): Promise<{ ok: boolean; error?: string }> => {
+      setReferralLoading(true);
+      try {
+        const res = await fetch('/api/referrals/enroll', {
+          method: 'POST',
+          headers: await buildHeaders(true),
+          body: JSON.stringify(input),
+        });
+        const data = (await res.json()) as {
+          ok?: boolean;
+          bearerToken?: string;
+          summary?: TeacherReferralDashboardSummary;
+          error?: string;
+        };
+        if (data.bearerToken) setBearerToken(data.bearerToken);
+        if (data.summary) setReferralDashboard(data.summary);
+        if (!res.ok || !data.ok) {
+          return { ok: false, error: data.error ?? 'Unable to save referral partner profile.' };
+        }
+        return { ok: true };
+      } catch {
+        return { ok: false, error: 'Network error while saving referral profile.' };
+      } finally {
+        setReferralLoading(false);
+      }
+    },
+    [buildHeaders],
   );
 
   const refreshEntitlements = useCallback(async () => {
@@ -130,10 +291,15 @@ export function BillingProvider({ children }: { children: ReactNode }) {
       setBusy(true);
       setStatusMessage(null);
       try {
+        const activeRef = referralAttribution?.referralCode ?? referralCode;
         const res = await fetch('/api/billing/checkout-intent', {
           method: 'POST',
           headers: await buildHeaders(true),
-          body: JSON.stringify({ planId, interval }),
+          body: JSON.stringify({
+            planId,
+            interval,
+            ...(activeRef ? { referralCode: activeRef } : {}),
+          }),
         });
         const data = (await res.json()) as {
           ok?: boolean;
@@ -185,7 +351,13 @@ export function BillingProvider({ children }: { children: ReactNode }) {
         setBusy(false);
       }
     },
-    [buildHeaders, config.seller.billingEnvironment, user?.email],
+    [
+      buildHeaders,
+      config.seller.billingEnvironment,
+      referralAttribution?.referralCode,
+      referralCode,
+      user?.email,
+    ],
   );
 
   const openPortal = useCallback(async () => {
@@ -222,10 +394,14 @@ export function BillingProvider({ children }: { children: ReactNode }) {
       setBusy(true);
       setStatusMessage(null);
       try {
+        const activeRef = referralAttribution?.referralCode ?? referralCode;
         const res = await fetch('/api/billing/sandbox/simulate', {
           method: 'POST',
           headers: await buildHeaders(true),
-          body: JSON.stringify({ scenario }),
+          body: JSON.stringify({
+            scenario,
+            ...(activeRef ? { referralCode: activeRef } : {}),
+          }),
         });
         const data = (await res.json()) as {
           ok?: boolean;
@@ -240,16 +416,26 @@ export function BillingProvider({ children }: { children: ReactNode }) {
           setStatusMessage(data.error ?? data.webhookResult?.error ?? 'Sandbox webhook simulation failed.');
           return;
         }
+        const refNote = activeRef ? ` Partner attribution checked (${activeRef}).` : '';
         setStatusMessage(
-          `Verified signed sandbox webhook processed (${data.webhookResult?.eventType ?? scenario} → ${data.webhookResult?.code ?? 'OK'}). Durable SQLite state updated.`,
+          `Verified signed sandbox webhook processed (${data.webhookResult?.eventType ?? scenario} → ${data.webhookResult?.code ?? 'OK'}). Durable billing ledger updated.${refNote}`,
         );
+        if (referralDashboard?.enrolled) {
+          void refreshReferralDashboard();
+        }
       } catch {
         setStatusMessage('Network error while running sandbox webhook simulation.');
       } finally {
         setBusy(false);
       }
     },
-    [buildHeaders],
+    [
+      buildHeaders,
+      referralAttribution?.referralCode,
+      referralCode,
+      referralDashboard?.enrolled,
+      refreshReferralDashboard,
+    ],
   );
 
   const clearStatusMessage = useCallback(() => setStatusMessage(null), []);
@@ -263,7 +449,14 @@ export function BillingProvider({ children }: { children: ReactNode }) {
       loading,
       busy,
       statusMessage,
+      referralCode,
+      referralAttribution,
+      referralDashboard,
+      referralLoading,
       refreshEntitlements,
+      refreshReferralDashboard,
+      enrollReferralPartner,
+      clearReferralAttribution,
       openCheckout,
       openPortal,
       simulateSandboxEvent,
@@ -277,7 +470,14 @@ export function BillingProvider({ children }: { children: ReactNode }) {
       loading,
       busy,
       statusMessage,
+      referralCode,
+      referralAttribution,
+      referralDashboard,
+      referralLoading,
       refreshEntitlements,
+      refreshReferralDashboard,
+      enrollReferralPartner,
+      clearReferralAttribution,
       openCheckout,
       openPortal,
       simulateSandboxEvent,
