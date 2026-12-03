@@ -231,6 +231,16 @@ const rateLimitWindow = new Map<string, number[]>();
 function checkAndRecordRateLimit(accountId: string, nowMs = Date.now()): boolean {
   const windowMs = 60_000;
   const maxPerMinute = 15;
+  if (rateLimitWindow.size > 500) {
+    for (const [key, timestamps] of rateLimitWindow.entries()) {
+      const fresh = timestamps.filter((ts) => nowMs - ts < windowMs);
+      if (fresh.length === 0) {
+        rateLimitWindow.delete(key);
+      } else {
+        rateLimitWindow.set(key, fresh);
+      }
+    }
+  }
   const recent = (rateLimitWindow.get(accountId) ?? []).filter((ts) => nowMs - ts < windowMs);
   if (recent.length >= maxPerMinute) {
     rateLimitWindow.set(accountId, recent);
@@ -503,6 +513,10 @@ export async function handleEdgeRequest(request: Request, env: EdgeEnv): Promise
       model: AI_MODEL_NAME,
       keyConfigured: Boolean(env.GEMINI_API_KEY?.trim()),
       youtubeKeyConfigured: Boolean(env.YOUTUBE_API_KEY?.trim()),
+      signingSecretConfigured: Boolean(env.AI_QUOTA_SIGNING_SECRET?.trim()),
+      billingWebhookSecretConfigured: Boolean(env.BILLING_WEBHOOK_SECRET?.trim()),
+      billingApiKeyConfigured: Boolean(env.BILLING_API_KEY?.trim()),
+      d1Configured: Boolean(env.DB),
       requireSubscription: isSubscriptionRequiredByDefault(env),
       devPreviewEligible: !isProductionMode(env),
     });
@@ -651,7 +665,7 @@ export async function handleEdgeRequest(request: Request, env: EdgeEnv): Promise
         env,
         storeOrRes,
         secretOrRes,
-        false,
+        true,
       );
       const record = (await storeOrRes.getAccount(resolved.accountId))!;
       const legacyAi = await storeOrRes.toLegacyAiEntitlementAccount(record);
@@ -712,7 +726,7 @@ export async function handleEdgeRequest(request: Request, env: EdgeEnv): Promise
         env,
         storeOrRes,
         secretOrRes,
-        false,
+        true,
       );
       const cookieHdr = resolved.shouldSetCookie
         ? { 'Set-Cookie': buildSessionCookieHeader(resolved.bearerToken) }
@@ -1039,7 +1053,7 @@ export async function handleEdgeRequest(request: Request, env: EdgeEnv): Promise
         env,
         storeOrRes,
         secretOrRes,
-        false,
+        true,
       );
       const cookieHdr = resolved.shouldSetCookie
         ? { 'Set-Cookie': buildSessionCookieHeader(resolved.bearerToken) }
@@ -1349,7 +1363,7 @@ export async function handleEdgeRequest(request: Request, env: EdgeEnv): Promise
         env,
         storeOrRes,
         secretOrRes,
-        false,
+        true,
       );
       const cookieHdr = resolved.shouldSetCookie
         ? { 'Set-Cookie': buildSessionCookieHeader(resolved.bearerToken) }
@@ -1561,7 +1575,7 @@ export async function handleEdgeRequest(request: Request, env: EdgeEnv): Promise
         env,
         storeOrRes,
         secretOrRes,
-        false,
+        true,
       );
       const cookieHdr = resolved.shouldSetCookie
         ? { 'Set-Cookie': buildSessionCookieHeader(resolved.bearerToken) }

@@ -491,9 +491,10 @@ export default function HomePage({
               <div className="p-4">
                 <p className="text-xs leading-relaxed text-slate-600">
                   Sequence chapters across {metrics.subjectsCount} biomedical subjects, run live 3D
-                  lecture flows with speaker teleprompters, or assign timed OSPE spotter tests.
+                  lecture flows with speaker teleprompters, or earn 20%–30% recurring commissions
+                  via the Teacher Referral Program.
                 </p>
-                <div className="mt-3 flex flex-wrap gap-2">
+                <div className="mt-3 flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     className="a360-btn-primary"

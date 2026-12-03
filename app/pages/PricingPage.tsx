@@ -37,6 +37,7 @@ export default function PricingPage({ onNavigate }: Props) {
     loading,
     busy,
     statusMessage,
+    backendReadinessNotice,
     referralCode,
     referralAttribution,
     clearReferralAttribution,
@@ -164,6 +165,16 @@ export default function PricingPage({ onNavigate }: Props) {
             </div>
           </div>
         </section>
+      )}
+
+      {backendReadinessNotice && (
+        <div
+          className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-950"
+          role="status"
+          data-testid="pricing-backend-readiness-notice"
+        >
+          <strong>Backend Configuration Notice:</strong> {backendReadinessNotice}
+        </div>
       )}
 
       {(referralAttribution || referralCode) && (

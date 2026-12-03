@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
@@ -48,10 +49,13 @@ interface BillingContextValue {
   loading: boolean;
   busy: boolean;
   statusMessage: string | null;
+  backendReadinessNotice: string | null;
   referralCode: string | null;
   referralAttribution: PublicReferralAttributionInfo | null;
   referralDashboard: TeacherReferralDashboardSummary | null;
   referralLoading: boolean;
+  buildAuthHeaders: (withJson?: boolean, tokenOverride?: string | null) => Promise<Record<string, string>>;
+  absorbBearerToken: (token?: string | null) => void;
   refreshEntitlements: () => Promise<void>;
   refreshReferralDashboard: () => Promise<void>;
   enrollReferralPartner: (
@@ -97,10 +101,11 @@ export function BillingProvider({ children }: { children: ReactNode }) {
   const [clientToken, setClientToken] = useState<string | null>(null);
   const [devSandboxAllowed, setDevSandboxAllowed] = useState(false);
   const [entitlement, setEntitlement] = useState<PublicBillingEntitlementSummary | null>(null);
-  const [bearerToken, setBearerToken] = useState<string>('');
+  const bearerTokenRef = useRef<string>('');
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [backendReadinessNotice, setBackendReadinessNotice] = useState<string | null>(null);
   const [activeCheckout, setActiveCheckout] = useState<ActiveWhopCheckout | null>(null);
 
   const [referralCode, setReferralCode] = useState<string | null>(() => readStoredReferralCode());
@@ -110,15 +115,23 @@ export function BillingProvider({ children }: { children: ReactNode }) {
     useState<TeacherReferralDashboardSummary | null>(null);
   const [referralLoading, setReferralLoading] = useState(false);
 
+  const absorbBearerToken = useCallback((token?: string | null) => {
+    const clean = typeof token === 'string' ? token.trim() : '';
+    if (clean) {
+      bearerTokenRef.current = clean;
+    }
+  }, []);
+
   const buildHeaders = useCallback(
-    async (withJson = false): Promise<Record<string, string>> => {
+    async (withJson = false, tokenOverride?: string | null): Promise<Record<string, string>> => {
       const headers: Record<string, string> = {};
       if (withJson) {
         headers['Content-Type'] = 'application/json';
         headers['X-Requested-With'] = 'Anatomy360';
       }
-      if (bearerToken) {
-        headers.Authorization = `Bearer ${bearerToken}`;
+      const activeTok = (tokenOverride ?? bearerTokenRef.current).trim();
+      if (activeTok) {
+        headers.Authorization = `Bearer ${activeTok}`;
       }
       if (user && isVerifiedUser) {
         try {
@@ -130,7 +143,7 @@ export function BillingProvider({ children }: { children: ReactNode }) {
       }
       return headers;
     },
-    [bearerToken, user, isVerifiedUser],
+    [user, isVerifiedUser],
   );
 
   // Sync URL ?ref= capture across SPA navigation
@@ -206,14 +219,14 @@ export function BillingProvider({ children }: { children: ReactNode }) {
         bearerToken?: string;
         summary?: TeacherReferralDashboardSummary;
       };
-      if (data.bearerToken) setBearerToken(data.bearerToken);
+      absorbBearerToken(data.bearerToken);
       if (data.summary) setReferralDashboard(data.summary);
     } catch {
       // Non-fatal in static/offline preview
     } finally {
       setReferralLoading(false);
     }
-  }, [buildHeaders]);
+  }, [absorbBearerToken, buildHeaders]);
 
   const enrollReferralPartner = useCallback(
     async (input: EnrollPartnerInput): Promise<{ ok: boolean; error?: string }> => {
@@ -230,7 +243,7 @@ export function BillingProvider({ children }: { children: ReactNode }) {
           summary?: TeacherReferralDashboardSummary;
           error?: string;
         };
-        if (data.bearerToken) setBearerToken(data.bearerToken);
+        absorbBearerToken(data.bearerToken);
         if (data.summary) setReferralDashboard(data.summary);
         if (!res.ok || !data.ok) {
           return { ok: false, error: data.error ?? 'Unable to save referral partner profile.' };
@@ -242,7 +255,7 @@ export function BillingProvider({ children }: { children: ReactNode }) {
         setReferralLoading(false);
       }
     },
-    [buildHeaders],
+    [absorbBearerToken, buildHeaders],
   );
 
   const refreshEntitlements = useCallback(async () => {
@@ -269,15 +282,24 @@ export function BillingProvider({ children }: { children: ReactNode }) {
           bearerToken?: string;
           entitlement?: PublicBillingEntitlementSummary;
         };
-        if (entData.bearerToken) setBearerToken(entData.bearerToken);
+        absorbBearerToken(entData.bearerToken);
         if (entData.entitlement) setEntitlement(entData.entitlement);
+        setBackendReadinessNotice(null);
+      } else if (entRes.status === 503) {
+        const errData = (await entRes.json().catch(() => ({}))) as {
+          code?: string;
+          error?: string;
+        };
+        if (errData.error) {
+          setBackendReadinessNotice(errData.error);
+        }
       }
     } catch {
       // Non-fatal in offline/static mode; default unconfigured state applies cleanly
     } finally {
       setLoading(false);
     }
-  }, [buildHeaders]);
+  }, [absorbBearerToken, buildHeaders]);
 
   useEffect(() => {
     void refreshEntitlements();
@@ -313,7 +335,7 @@ export function BillingProvider({ children }: { children: ReactNode }) {
           checkoutUrl?: string | null;
           returnUrl?: string | null;
         };
-        if (data.bearerToken) setBearerToken(data.bearerToken);
+        absorbBearerToken(data.bearerToken);
         if (!res.ok || !data.ok) {
           setStatusMessage(
             data.error ??
@@ -352,6 +374,7 @@ export function BillingProvider({ children }: { children: ReactNode }) {
       }
     },
     [
+      absorbBearerToken,
       buildHeaders,
       config.seller.billingEnvironment,
       referralAttribution?.referralCode,
@@ -410,7 +433,7 @@ export function BillingProvider({ children }: { children: ReactNode }) {
           webhookResult?: { code?: string; eventType?: string; error?: string };
           error?: string;
         };
-        if (data.bearerToken) setBearerToken(data.bearerToken);
+        absorbBearerToken(data.bearerToken);
         if (data.entitlement) setEntitlement(data.entitlement);
         if (!res.ok || !data.ok) {
           setStatusMessage(data.error ?? data.webhookResult?.error ?? 'Sandbox webhook simulation failed.');
@@ -430,6 +453,7 @@ export function BillingProvider({ children }: { children: ReactNode }) {
       }
     },
     [
+      absorbBearerToken,
       buildHeaders,
       referralAttribution?.referralCode,
       referralCode,
@@ -449,10 +473,13 @@ export function BillingProvider({ children }: { children: ReactNode }) {
       loading,
       busy,
       statusMessage,
+      backendReadinessNotice,
       referralCode,
       referralAttribution,
       referralDashboard,
       referralLoading,
+      buildAuthHeaders: buildHeaders,
+      absorbBearerToken,
       refreshEntitlements,
       refreshReferralDashboard,
       enrollReferralPartner,
@@ -470,10 +497,13 @@ export function BillingProvider({ children }: { children: ReactNode }) {
       loading,
       busy,
       statusMessage,
+      backendReadinessNotice,
       referralCode,
       referralAttribution,
       referralDashboard,
       referralLoading,
+      buildHeaders,
+      absorbBearerToken,
       refreshEntitlements,
       refreshReferralDashboard,
       enrollReferralPartner,
@@ -491,10 +521,16 @@ export function BillingProvider({ children }: { children: ReactNode }) {
       'Payment submitted cleanly. Verifying signed Whop webhook confirmation with server...',
     );
     void refreshEntitlements();
+    if (referralDashboard?.enrolled) {
+      void refreshReferralDashboard();
+    }
     setTimeout(() => {
       void refreshEntitlements();
+      if (referralDashboard?.enrolled) {
+        void refreshReferralDashboard();
+      }
     }, 2500);
-  }, [refreshEntitlements]);
+  }, [referralDashboard?.enrolled, refreshEntitlements, refreshReferralDashboard]);
 
   return (
     <BillingContext.Provider value={value}>

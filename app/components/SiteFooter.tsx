@@ -35,6 +35,9 @@ export default function SiteFooter({ onNavigate }: Props) {
         <button type="button" onClick={() => onNavigate('pricing')}>
           Pricing
         </button>
+        <button type="button" onClick={() => onNavigate('educator')}>
+          Educator Referrals
+        </button>
         <button type="button" onClick={() => onNavigate('terms')}>
           Terms
         </button>

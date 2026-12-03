@@ -33,6 +33,7 @@ import type { AnatomySex } from '../female-atlas';
 import { speakGuidanceText, stopSpeechGuidance } from '../utils/speech-guidance';
 import { Button } from '@/components/ui/button';
 import AiVisualBoard from './AiVisualBoard';
+import { useBilling } from './BillingContext';
 
 interface ChatTurn {
   id: string;
@@ -94,8 +95,17 @@ export default function AiNavigatorPanel({
     query?: string;
   } | null>(null);
 
-  // Kept strictly in React memory (never persisted to localStorage/sessionStorage)
-  const [bearerToken, setBearerToken] = useState<string>('');
+  const {
+    config,
+    entitlement,
+    buildAuthHeaders,
+    absorbBearerToken,
+    openCheckout,
+    refreshEntitlements,
+    referralAttribution,
+    statusMessage: billingStatusMessage,
+  } = useBilling();
+
   const [quota, setQuota] = useState<PublicQuotaSummary | null>(null);
   const [plans, setPlans] = useState<AiSubscriptionPlan[]>([]);
   const [keyConfigured, setKeyConfigured] = useState<boolean>(true);
@@ -109,9 +119,7 @@ export default function AiNavigatorPanel({
   const fetchEntitlement = useCallback(async (tokenOverride?: string) => {
     setLoadingEntitlement(true);
     try {
-      const headers: Record<string, string> = {};
-      const activeTok = tokenOverride ?? bearerToken;
-      if (activeTok) headers.Authorization = `Bearer ${activeTok}`;
+      const headers = await buildAuthHeaders(false, tokenOverride);
       const res = await fetch('/api/ai/entitlement', { headers });
       if (!res.ok) return;
       const data = (await res.json()) as {
@@ -122,7 +130,7 @@ export default function AiNavigatorPanel({
         account?: PublicQuotaSummary;
         plans?: AiSubscriptionPlan[];
       };
-      if (data.bearerToken) setBearerToken(data.bearerToken);
+      absorbBearerToken(data.bearerToken);
       if (typeof data.keyConfigured === 'boolean') setKeyConfigured(data.keyConfigured);
       if (typeof data.devPreviewEligible === 'boolean') {
         setDevPreviewEligible(data.devPreviewEligible);
@@ -134,13 +142,19 @@ export default function AiNavigatorPanel({
     } finally {
       setLoadingEntitlement(false);
     }
-  }, [bearerToken]);
+  }, [absorbBearerToken, buildAuthHeaders]);
 
   useEffect(() => {
-    if (open && !quota) {
+    if (entitlement?.aiQuota) {
+      setQuota(entitlement.aiQuota);
+    }
+  }, [entitlement?.aiQuota]);
+
+  useEffect(() => {
+    if (open && (!quota || plans.length === 0)) {
       void fetchEntitlement();
     }
-  }, [open, quota, fetchEntitlement]);
+  }, [open, quota, plans.length, fetchEntitlement]);
 
   useEffect(() => {
     scrollEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
@@ -232,11 +246,7 @@ export default function AiNavigatorPanel({
     setTurns((prev) => [...prev, { id: userTurnId, role: 'user', text: prompt }]);
 
     try {
-      const headers: Record<string, string> = {
-        'Content-Type': 'application/json',
-        'X-Requested-With': 'Anatomy360',
-      };
-      if (bearerToken) headers.Authorization = `Bearer ${bearerToken}`;
+      const headers = await buildAuthHeaders(true);
 
       const history = turns
         .filter((t) => t.role === 'user' || t.role === 'assistant')
@@ -273,8 +283,11 @@ export default function AiNavigatorPanel({
         account?: PublicQuotaSummary;
       };
 
-      if (data.bearerToken) setBearerToken(data.bearerToken);
-      if (data.account) setQuota(data.account);
+      absorbBearerToken(data.bearerToken);
+      if (data.account) {
+        setQuota(data.account);
+        void refreshEntitlements();
+      }
 
       if (!res.ok || !data.ok || !data.payload) {
         if (res.status === 402) {
@@ -331,17 +344,20 @@ export default function AiNavigatorPanel({
     }
   };
 
+  const canLaunchHostedOrEmbeddedCheckout =
+    config.liveCheckoutAllowed || config.sandboxReady;
+
   const handleCheckoutOrPreviewActivate = async (planId: SubscriptionPlanId) => {
     if (planId === 'free_preview' || activatingPlanId) return;
     setActivatingPlanId(planId);
     setBillingMessage('');
     try {
-      const headers: Record<string, string> = {
-        'Content-Type': 'application/json',
-        'X-Requested-With': 'Anatomy360',
-      };
-      if (bearerToken) headers.Authorization = `Bearer ${bearerToken}`;
+      if (canLaunchHostedOrEmbeddedCheckout) {
+        await openCheckout(planId, planId === 'exam_prep_pack' ? 'none' : 'monthly');
+        return;
+      }
 
+      const headers = await buildAuthHeaders(true);
       const checkoutRes = await fetch('/api/ai/checkout-intent', {
         method: 'POST',
         headers,
@@ -360,7 +376,7 @@ export default function AiNavigatorPanel({
         error?: string;
       };
 
-      if (checkoutData.bearerToken) setBearerToken(checkoutData.bearerToken);
+      absorbBearerToken(checkoutData.bearerToken);
 
       if (!checkoutRes.ok || !checkoutData.ok || !checkoutData.session) {
         setBillingMessage(checkoutData.error ?? 'Could not initiate checkout session.');
@@ -370,12 +386,7 @@ export default function AiNavigatorPanel({
       if (checkoutData.session.devPreviewEligible) {
         const simRes = await fetch('/api/ai/dev/activate-preview-pack', {
           method: 'POST',
-          headers: {
-            ...headers,
-            ...(checkoutData.bearerToken
-              ? { Authorization: `Bearer ${checkoutData.bearerToken}` }
-              : {}),
-          },
+          headers: await buildAuthHeaders(true, checkoutData.bearerToken),
           body: JSON.stringify({ planId }),
         });
         const simData = (await simRes.json()) as {
@@ -385,9 +396,10 @@ export default function AiNavigatorPanel({
           account?: PublicQuotaSummary;
           error?: string;
         };
-        if (simData.bearerToken) setBearerToken(simData.bearerToken);
+        absorbBearerToken(simData.bearerToken);
         if (simData.account) setQuota(simData.account);
         if (simRes.ok && simData.ok) {
+          void refreshEntitlements();
           setBillingMessage(
             `Preview webhook verified (${simData.transactionId ?? 'provisioned'}). ${checkoutData.session.creditsToProvision.toLocaleString()} AI credits unlocked on the spot.`,
           );
@@ -549,16 +561,16 @@ export default function AiNavigatorPanel({
                   </>
                 )}
 
-                <div className={showSampleBoard ? 'pt-0.5' : 'mt-3 border-t border-slate-200 pt-3'}>
+                <div className={showSampleBoard ? 'pt-0.5' : 'mt-3 border-t border-slate-200 pt-3 pb-1'}>
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-semibold text-slate-700">
+                    <span className="text-[11px] font-semibold leading-tight text-slate-700">
                       Interactive Visual Diagram Preview
                     </span>
                     <button
                       type="button"
                       data-testid="toggle-sample-diagram-btn"
                       onClick={() => setShowSampleBoard((v) => !v)}
-                      className="rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-teal-800 hover:bg-teal-50"
+                      className="shrink-0 whitespace-nowrap rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-teal-800 hover:bg-teal-50"
                     >
                       {showSampleBoard ? 'Back to Prompts' : 'Open Diagram Board'}
                     </button>
@@ -743,9 +755,16 @@ export default function AiNavigatorPanel({
             </div>
           </div>
 
-          {billingMessage && (
+          {(billingMessage || billingStatusMessage) && (
             <div className="ai-billing-feedback" role="status" data-testid="ai-billing-feedback">
-              {billingMessage}
+              {billingMessage || billingStatusMessage}
+            </div>
+          )}
+
+          {referralAttribution && (
+            <div className="mb-2.5 rounded-lg border border-teal-200 bg-teal-50/70 px-3 py-2 text-[11px] text-teal-950">
+              Educator referral active: <strong>{referralAttribution.displayName}</strong> (
+              <code>{referralAttribution.referralCode}</code>) will be credited on checkout.
             </div>
           )}
 
@@ -781,9 +800,11 @@ export default function AiNavigatorPanel({
                       >
                         {activatingPlanId === plan.id
                           ? 'Provisioning quota…'
-                          : devPreviewEligible
-                            ? 'Test Webhook Purchase & Unlock'
-                            : 'Continue to Checkout'}
+                          : canLaunchHostedOrEmbeddedCheckout
+                            ? 'Continue to Checkout'
+                            : devPreviewEligible
+                              ? 'Test Webhook Purchase & Unlock'
+                              : 'Continue to Checkout'}
                       </Button>
                     ) : (
                       <span className="ai-plan-status-tag">

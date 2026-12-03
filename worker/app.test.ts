@@ -170,14 +170,25 @@ test('Edge health, config, and Pages Functions adapter respond cleanly', async (
       env,
     );
     assert.equal(healthRes.status, 200);
-    const healthJson = (await healthRes.json()) as {
+    const healthText = await healthRes.text();
+    assert.equal(healthText.includes('test_signing_secret'), false);
+    assert.equal(healthText.includes('whsec_'), false);
+    const healthJson = JSON.parse(healthText) as {
       ok: boolean;
       runtime: string;
       model: string;
+      signingSecretConfigured: boolean;
+      billingWebhookSecretConfigured: boolean;
+      billingApiKeyConfigured: boolean;
+      d1Configured: boolean;
     };
     assert.equal(healthJson.ok, true);
     assert.equal(healthJson.runtime, 'cloudflare-edge');
     assert.equal(healthJson.model, 'gemini-4-hydrogen');
+    assert.equal(healthJson.signingSecretConfigured, true);
+    assert.equal(healthJson.billingWebhookSecretConfigured, true);
+    assert.equal(healthJson.billingApiKeyConfigured, false);
+    assert.equal(healthJson.d1Configured, true);
 
     const configRes = await handleEdgeRequest(
       new Request('https://alphatomy.elysiumforge.solutions/api/billing/config'),
@@ -995,6 +1006,211 @@ test('Teacher 20-30% referral program handles enrollment, resolution, self-refer
     assert.equal(partnerAfterRefundJson.summary.stats.reversedCents, 1600);
     assert.equal(partnerAfterRefundJson.summary.entries[0].settlementStatus, 'reversed');
     assert.equal(partnerAfterRefundJson.summary.entries[0].amountPayableCents, 0);
+  } finally {
+    raw.close();
+  }
+});
+
+test('Unified AI + Billing quota ledger stays synchronized across /api/billing/* and /api/ai/* endpoints', async () => {
+  const { db, raw } = createMockD1Database();
+  const originalFetch = globalThis.fetch;
+  try {
+    const env = createBaseEnv(db, {
+      GEMINI_API_KEY: 'test_gemini_unified_key',
+    });
+
+    // 1. Start session on /api/billing/entitlements
+    const billRes1 = await handleEdgeRequest(
+      new Request('https://alphatomy.elysiumforge.solutions/api/billing/entitlements'),
+      env,
+    );
+    assert.equal(billRes1.status, 200);
+    const billJson1 = (await billRes1.json()) as {
+      bearerToken: string;
+      entitlement: { accountId: string; aiQuota: { creditsRemaining: number } };
+    };
+    assert.equal(billJson1.entitlement.aiQuota.creditsRemaining, 12_000);
+
+    // 2. Sandbox purchase on /api/billing/sandbox/simulate unlocks +250,000 credits
+    const simRes = await handleEdgeRequest(
+      new Request('https://alphatomy.elysiumforge.solutions/api/billing/sandbox/simulate', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'Anatomy360',
+          Authorization: `Bearer ${billJson1.bearerToken}`,
+        },
+        body: JSON.stringify({ scenario: 'purchase_student_monthly' }),
+      }),
+      env,
+    );
+    assert.equal(simRes.status, 200);
+
+    // 3. /api/ai/entitlement sees the exact same account + 262,000 credits
+    const aiEntRes = await handleEdgeRequest(
+      new Request('https://alphatomy.elysiumforge.solutions/api/ai/entitlement', {
+        headers: { Authorization: `Bearer ${billJson1.bearerToken}` },
+      }),
+      env,
+    );
+    assert.equal(aiEntRes.status, 200);
+    const aiEntJson = (await aiEntRes.json()) as {
+      account: { accountId: string; creditsRemaining: number };
+    };
+    assert.equal(aiEntJson.account.accountId, billJson1.entitlement.accountId);
+    assert.equal(aiEntJson.account.creditsRemaining, 262_000);
+
+    // 4. Spend credits via /api/ai/navigate -> reflected immediately on /api/billing/entitlements
+    globalThis.fetch = (async () =>
+      new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      reply: 'Showing heart chambers.',
+                      actions: [{ type: 'focus_structure', query: 'Heart', isolate: true }],
+                      followUpSuggestions: [],
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+          usageMetadata: { promptTokenCount: 400, candidatesTokenCount: 120, totalTokenCount: 520 },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      )) as typeof fetch;
+
+    const navRes = await handleEdgeRequest(
+      new Request('https://alphatomy.elysiumforge.solutions/api/ai/navigate', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'Anatomy360',
+          Authorization: `Bearer ${billJson1.bearerToken}`,
+        },
+        body: JSON.stringify({ prompt: 'Show heart', context: { anatomySex: 'male', visibleSystems: ['cardiovascular'] } }),
+      }),
+      env,
+    );
+    assert.equal(navRes.status, 200);
+    const navJson = (await navRes.json()) as { usage: { creditsCharged: number } };
+
+    const billRes2 = await handleEdgeRequest(
+      new Request('https://alphatomy.elysiumforge.solutions/api/billing/entitlements', {
+        headers: { Authorization: `Bearer ${billJson1.bearerToken}` },
+      }),
+      env,
+    );
+    const billJson2 = (await billRes2.json()) as {
+      entitlement: { aiQuota: { creditsRemaining: number; queriesUsed: number } };
+    };
+    assert.equal(
+      billJson2.entitlement.aiQuota.creditsRemaining,
+      262_000 - navJson.usage.creditsCharged,
+    );
+    assert.equal(billJson2.entitlement.aiQuota.queriesUsed, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+    raw.close();
+  }
+});
+
+test('Whop webhook attributes accountId & teacher referralCode nested inside data.membership.metadata', async () => {
+  const { db, raw } = createMockD1Database();
+  try {
+    const env = createBaseEnv(db, {
+      BILLING_WEBHOOK_SECRET: 'ws_test_whop_nested_meta_secret_001',
+    });
+
+    // Enroll teacher partner
+    const enrollRes = await handleEdgeRequest(
+      new Request('https://alphatomy.elysiumforge.solutions/api/referrals/enroll', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'Anatomy360',
+        },
+        body: JSON.stringify({
+          displayName: 'Prof. Kabir Sen',
+          referralCode: 'KABIR_LAB',
+        }),
+      }),
+      env,
+    );
+    const enrollJson = (await enrollRes.json()) as { bearerToken: string };
+
+    // Create independent student account
+    const studentRes = await handleEdgeRequest(
+      new Request('https://alphatomy.elysiumforge.solutions/api/billing/entitlements'),
+      env,
+    );
+    const studentJson = (await studentRes.json()) as { entitlement: { accountId: string } };
+
+    // Send Whop payment.succeeded with top-level metadata={} and nested membership.metadata
+    const webhookId = 'msg_whop_nested_001';
+    const tsSec = Math.floor(Date.now() / 1000);
+    const payload = JSON.stringify({
+      id: webhookId,
+      type: 'payment.succeeded',
+      created_at: new Date().toISOString(),
+      data: {
+        id: 'pay_whop_nested_001',
+        final_amount: 9.99,
+        currency: 'usd',
+        user: { id: 'user_whop_nested_1' },
+        membership: {
+          id: 'mem_whop_nested_1',
+          metadata: {
+            accountId: studentJson.entitlement.accountId,
+            referralCode: 'KABIR_LAB',
+          },
+        },
+        plan: { id: 'plan_educator_mo' },
+        product: { id: 'prod_educator_plus' },
+        metadata: {},
+      },
+    });
+    const sig = await signWhopStandardWebhookEdge({
+      webhookId,
+      timestampSec: tsSec,
+      rawBody: payload,
+      secret: env.BILLING_WEBHOOK_SECRET!,
+    });
+    const whRes = await handleEdgeRequest(
+      new Request('https://alphatomy.elysiumforge.solutions/api/billing/webhook/whop', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'webhook-id': webhookId,
+          'webhook-timestamp': String(tsSec),
+          'webhook-signature': sig,
+        },
+        body: payload,
+      }),
+      env,
+    );
+    assert.equal(whRes.status, 200);
+    const whJson = (await whRes.json()) as { ok: boolean; code: string; accountId: string };
+    assert.equal(whJson.ok, true);
+    assert.equal(whJson.code, 'PROVISIONED');
+    assert.equal(whJson.accountId, studentJson.entitlement.accountId);
+
+    // Verify partner received 20% commission ($2.00 on $9.99 -> 200 cents)
+    const partnerRes = await handleEdgeRequest(
+      new Request('https://alphatomy.elysiumforge.solutions/api/referrals/me', {
+        headers: { Authorization: `Bearer ${enrollJson.bearerToken}` },
+      }),
+      env,
+    );
+    const partnerJson = (await partnerRes.json()) as {
+      summary: { stats: { netPaidReferrals: number; pendingPayoutCents: number } };
+    };
+    assert.equal(partnerJson.summary.stats.netPaidReferrals, 1);
+    assert.equal(partnerJson.summary.stats.pendingPayoutCents, 200);
   } finally {
     raw.close();
   }

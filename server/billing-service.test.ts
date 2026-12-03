@@ -409,6 +409,60 @@ test('verifyAndProcessBillingWebhook supports Whop Standard Webhooks (ws_ secret
     assert.equal(refundRes.code, 'REVERSAL_APPLIED');
     assert.equal(store.getAccount('acct_whoptest01')!.activePlanId, 'free_explorer');
     assert.equal(store.getAccount('acct_whoptest01')!.creditsPurchased, 0);
+
+    // Nested membership.metadata attribution works even when top-level data.metadata is {}
+    store.getOrCreateAccount('acct_teacher_meta01');
+    store.upsertReferralPartner({
+      accountId: 'acct_teacher_meta01',
+      referralCode: 'NESTED_PROF',
+      displayName: 'Prof. Nested',
+    });
+    store.getOrCreateAccount('acct_student_meta01');
+    const nestedWebhookId = 'msg_whop_nested_node_1';
+    const nestedBody = JSON.stringify({
+      id: 'evt_whop_nested_node_1',
+      type: 'payment.succeeded',
+      timestamp: new Date(nowSec * 1000).toISOString(),
+      data: {
+        id: 'pay_whop_nested_node_1',
+        status: 'paid',
+        final_amount: 4.99,
+        currency: 'USD',
+        user: { id: 'user_whop_nested_node_1' },
+        plan: { id: 'plan_test_student_mo' },
+        product: { id: 'prod_test_student' },
+        membership: {
+          id: 'mem_whop_nested_node_1',
+          metadata: {
+            accountId: 'acct_student_meta01',
+            referralCode: 'NESTED_PROF',
+          },
+        },
+        metadata: {},
+      },
+    });
+    const nestedRes = await verifyAndProcessBillingWebhook({
+      rawBody: nestedBody,
+      signatureHeader: signWhopStandardWebhook({
+        webhookId: nestedWebhookId,
+        timestampSec: nowSec,
+        rawBody: nestedBody,
+        secret: WHOP_SECRET,
+      }),
+      timestampHeader: String(nowSec),
+      webhookIdHeader: nestedWebhookId,
+      webhookSecret: WHOP_SECRET,
+      provider: 'whop',
+      store,
+      priceMapOverrides: WHOP_PRICES,
+    });
+    assert.equal(nestedRes.ok, true);
+    assert.equal(nestedRes.accountId, 'acct_student_meta01');
+    assert.equal(store.getAccount('acct_student_meta01')!.activePlanId, 'student_plus');
+    const partner = store.getReferralPartnerByAccount('acct_teacher_meta01')!;
+    const stats = store.getAffiliateStatsForPartner(partner.affiliateId);
+    assert.equal(stats.netPaidReferrals, 1);
+    assert.equal(stats.pendingPayoutCents, 100);
   } finally {
     store.close();
   }

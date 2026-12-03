@@ -559,11 +559,6 @@ export async function verifyAndProcessBillingWebhookEdge(params: {
   }
 
   const data = (parsed.data ?? parsed.object ?? {}) as Record<string, unknown>;
-  const customData = (data.customData ??
-    data.custom_data ??
-    data.metadata ??
-    {}) as Record<string, unknown>;
-
   const whopUserObj = (data.user && typeof data.user === 'object' ? data.user : {}) as Record<
     string,
     unknown
@@ -571,6 +566,18 @@ export async function verifyAndProcessBillingWebhookEdge(params: {
   const whopMembershipObj = (
     data.membership && typeof data.membership === 'object' ? data.membership : {}
   ) as Record<string, unknown>;
+  const whopMembershipMetadata =
+    whopMembershipObj.metadata && typeof whopMembershipObj.metadata === 'object'
+      ? (whopMembershipObj.metadata as Record<string, unknown>)
+      : null;
+  const primaryCustom =
+    (data.customData && typeof data.customData === 'object' ? data.customData : null) ??
+    (data.custom_data && typeof data.custom_data === 'object' ? data.custom_data : null) ??
+    (data.metadata && typeof data.metadata === 'object' ? data.metadata : null);
+  const customData: Record<string, unknown> = {
+    ...(whopMembershipMetadata ?? {}),
+    ...((primaryCustom as Record<string, unknown> | null) ?? {}),
+  };
   const whopPlanObj = (data.plan && typeof data.plan === 'object' ? data.plan : {}) as Record<
     string,
     unknown

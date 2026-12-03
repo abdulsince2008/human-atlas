@@ -149,31 +149,6 @@ async function resolveAuthenticatedAccountWithFirebase(req: Request): Promise<{
   };
 }
 
-async function resolveAuthenticatedAccount(req: Request): Promise<{
-  accountId: string;
-  bearerToken: string;
-  shouldSetCookie: boolean;
-}> {
-  const authHeader = req.headers.authorization;
-  if (typeof authHeader === 'string' && authHeader.toLowerCase().startsWith('bearer ')) {
-    const verified = verifyAccountToken(authHeader.slice(7).trim());
-    if (verified) {
-      const { account, bearerToken } = await getOrCreateAccount(verified.accountId);
-      return { accountId: account.accountId, bearerToken, shouldSetCookie: false };
-    }
-  }
-
-  const cookies = parseCookies(req.headers.cookie);
-  const verifiedCookie = verifyAccountToken(cookies[SESSION_COOKIE_NAME]);
-  if (verifiedCookie) {
-    const { account, bearerToken } = await getOrCreateAccount(verifiedCookie.accountId);
-    return { accountId: account.accountId, bearerToken, shouldSetCookie: false };
-  }
-
-  const { account, bearerToken } = await getOrCreateAccount();
-  return { accountId: account.accountId, bearerToken, shouldSetCookie: true };
-}
-
 function verifySameOriginOrHeader(req: Request, res: Response, next: NextFunction): void {
   const customHeader = req.headers['x-requested-with'];
   if (customHeader === 'Anatomy360') {
@@ -217,9 +192,14 @@ async function startServer() {
   app.get('/api/ai/health', (_req, res) => {
     res.json({
       ok: true,
+      runtime: 'node-express',
       model: AI_MODEL_NAME,
       keyConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()),
       youtubeKeyConfigured: Boolean(process.env.YOUTUBE_API_KEY?.trim()),
+      signingSecretConfigured: Boolean(process.env.AI_QUOTA_SIGNING_SECRET?.trim()),
+      billingWebhookSecretConfigured: Boolean(process.env.BILLING_WEBHOOK_SECRET?.trim()),
+      billingApiKeyConfigured: Boolean(process.env.BILLING_API_KEY?.trim()),
+      databaseMode: isCloudSqlConfigured() ? 'postgres' : 'sqlite',
       requireSubscription: isSubscriptionRequiredByDefault(),
       devPreviewEligible: !isProductionMode(),
     });
@@ -342,7 +322,7 @@ async function startServer() {
   // Retrieve or initialize user's server-metered AI entitlement & plan catalog
   app.get('/api/ai/entitlement', async (req, res) => {
     try {
-      const resolved = await resolveAuthenticatedAccount(req);
+      const resolved = await resolveAuthenticatedAccountWithFirebase(req);
       if (resolved.shouldSetCookie) {
         setSessionCookie(res, resolved.bearerToken);
       }
@@ -364,7 +344,7 @@ async function startServer() {
   // Execute AI Study & 3D Navigation turn
   app.post('/api/ai/navigate', verifySameOriginOrHeader, async (req, res) => {
     try {
-      const resolved = await resolveAuthenticatedAccount(req);
+      const resolved = await resolveAuthenticatedAccountWithFirebase(req);
       if (resolved.shouldSetCookie) {
         setSessionCookie(res, resolved.bearerToken);
       }
@@ -450,7 +430,7 @@ async function startServer() {
   // Autonomous 3D Presentation & Narration Lecture Director
   app.post('/api/ai/direct-presentation', verifySameOriginOrHeader, async (req, res) => {
     try {
-      const resolved = await resolveAuthenticatedAccount(req);
+      const resolved = await resolveAuthenticatedAccountWithFirebase(req);
       if (resolved.shouldSetCookie) {
         setSessionCookie(res, resolved.bearerToken);
       }
@@ -520,7 +500,7 @@ async function startServer() {
   // Pluggable checkout intent for on-the-spot quota purchase after payment
   app.post('/api/ai/checkout-intent', verifySameOriginOrHeader, async (req, res) => {
     try {
-      const resolved = await resolveAuthenticatedAccount(req);
+      const resolved = await resolveAuthenticatedAccountWithFirebase(req);
       if (resolved.shouldSetCookie) {
         setSessionCookie(res, resolved.bearerToken);
       }
@@ -621,7 +601,7 @@ async function startServer() {
         return;
       }
 
-      const resolved = await resolveAuthenticatedAccount(req);
+      const resolved = await resolveAuthenticatedAccountWithFirebase(req);
       if (resolved.shouldSetCookie) {
         setSessionCookie(res, resolved.bearerToken);
       }

@@ -182,6 +182,16 @@ export async function getQuotaSummaryForAccount(accountId: string): Promise<Publ
 export function checkAndRecordRateLimit(accountId: string, nowMs = Date.now()): boolean {
   const windowMs = 60_000;
   const maxPerMinute = 15;
+  if (rateLimitWindow.size > 500) {
+    for (const [key, timestamps] of rateLimitWindow.entries()) {
+      const fresh = timestamps.filter((ts) => nowMs - ts < windowMs);
+      if (fresh.length === 0) {
+        rateLimitWindow.delete(key);
+      } else {
+        rateLimitWindow.set(key, fresh);
+      }
+    }
+  }
   const recent = (rateLimitWindow.get(accountId) ?? []).filter((ts) => nowMs - ts < windowMs);
   if (recent.length >= maxPerMinute) {
     rateLimitWindow.set(accountId, recent);

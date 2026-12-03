@@ -46,6 +46,11 @@ jobs:
           npx --yes wrangler@4 deploy --dry-run --outdir=.wrangler-dryrun
           rm -rf .wrangler-dryrun
 
+      - name: Apply pending Cloudflare D1 migrations
+        run: |
+          set -o pipefail
+          npx --yes wrangler@4 d1 migrations apply alphatomy-db --remote 2>&1 | tee d1-migrations.log
+
       - name: Deploy to production Worker
         run: |
           set -o pipefail

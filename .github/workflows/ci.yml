@@ -24,8 +24,19 @@ jobs:
       - name: Run typecheck, lint, curriculum & asset validations
         run: npm run validate:all
 
-      - name: Run Cloudflare Worker & D1 edge tests
-        run: npx --yes tsx --test worker/app.test.ts
+      - name: Run full commercial, referral, AI & Cloudflare Worker/D1 tests
+        run: >
+          npx --yes tsx --test
+          app/commercial/commercial-config.test.ts
+          app/commercial/referral-program.test.ts
+          app/ai/quota.test.ts
+          app/ai/navigator-contract.test.ts
+          app/ai/presentation-director.test.ts
+          app/ai/visual-diagram.test.ts
+          app/cloud/classroom-logic.test.ts
+          server/billing-store.test.ts
+          server/billing-service.test.ts
+          worker/app.test.ts
 
       - name: Verify Cloudflare production bundle
         run: npm run build:cf

@@ -58,6 +58,7 @@ import {
   type AiVisualTeachingSpec,
 } from '../ai/visual-diagram';
 import AiVisualBoard from '../components/AiVisualBoard';
+import { useBilling } from '../components/BillingContext';
 import { useStudy } from '../components/StudyContext';
 import { CLINICAL_CASES } from '../data/clinical-data';
 import { SURGICAL_ANATOMY_REGIONS } from '../data/surgical-anatomy';
@@ -151,6 +152,12 @@ export default function PresentationStudioPage({
   onOpenStudyContext,
 }: Props) {
   const study = useStudy();
+  const {
+    entitlement: billingEntitlement,
+    buildAuthHeaders,
+    absorbBearerToken,
+    refreshEntitlements,
+  } = useBilling();
 
   const [customPresentations, setCustomPresentations] = useState<
     AnatomyPresentation[]
@@ -213,7 +220,6 @@ export default function PresentationStudioPage({
   const [directorTargetSex, setDirectorTargetSex] = useState<'auto' | AnatomySex>('auto');
   const [directorGenerating, setDirectorGenerating] = useState<boolean>(false);
   const [directorError, setDirectorError] = useState<string>('');
-  const [aiBearerToken, setAiBearerToken] = useState<string>('');
   const [aiQuota, setAiQuota] = useState<PublicQuotaSummary | null>(null);
   const [aiKeyConfigured, setAiKeyConfigured] = useState<boolean>(true);
   const [aiDevPreviewEligible, setAiDevPreviewEligible] = useState<boolean>(false);
@@ -333,9 +339,7 @@ export default function PresentationStudioPage({
   const fetchAiEntitlement = useCallback(
     async (tokenOverride?: string) => {
       try {
-        const headers: Record<string, string> = {};
-        const tok = tokenOverride ?? aiBearerToken;
-        if (tok) headers.Authorization = `Bearer ${tok}`;
+        const headers = await buildAuthHeaders(false, tokenOverride);
         const res = await fetch('/api/ai/entitlement', { headers });
         if (!res.ok) return;
         const data = (await res.json()) as {
@@ -344,7 +348,7 @@ export default function PresentationStudioPage({
           devPreviewEligible?: boolean;
           account?: PublicQuotaSummary;
         };
-        if (data.bearerToken) setAiBearerToken(data.bearerToken);
+        absorbBearerToken(data.bearerToken);
         if (typeof data.keyConfigured === 'boolean') setAiKeyConfigured(data.keyConfigured);
         if (typeof data.devPreviewEligible === 'boolean') {
           setAiDevPreviewEligible(data.devPreviewEligible);
@@ -354,8 +358,14 @@ export default function PresentationStudioPage({
         // Defer error reporting to interactive Director action
       }
     },
-    [aiBearerToken],
+    [absorbBearerToken, buildAuthHeaders],
   );
+
+  useEffect(() => {
+    if (billingEntitlement?.aiQuota) {
+      setAiQuota(billingEntitlement.aiQuota);
+    }
+  }, [billingEntitlement?.aiQuota]);
 
   useEffect(() => {
     void fetchAiEntitlement();
@@ -858,11 +868,7 @@ export default function PresentationStudioPage({
   const handleActivateDirectorPreviewPack = useCallback(async () => {
     setDirectorError('');
     try {
-      const headers: Record<string, string> = {
-        'Content-Type': 'application/json',
-        'X-Requested-With': 'Anatomy360',
-      };
-      if (aiBearerToken) headers.Authorization = `Bearer ${aiBearerToken}`;
+      const headers = await buildAuthHeaders(true);
       const res = await fetch('/api/ai/dev/activate-preview-pack', {
         method: 'POST',
         headers,
@@ -874,17 +880,18 @@ export default function PresentationStudioPage({
         bearerToken?: string;
         account?: PublicQuotaSummary;
       };
-      if (data.bearerToken) setAiBearerToken(data.bearerToken);
+      absorbBearerToken(data.bearerToken);
       if (data.account) setAiQuota(data.account);
       if (!res.ok || !data.ok) {
         setDirectorError(data.error ?? 'Could not activate AI preview quota.');
       } else {
+        void refreshEntitlements();
         setStatusMessage('AI Director preview quota unlocked (250,000 credits).');
       }
     } catch {
       setDirectorError('Could not unlock AI preview quota.');
     }
-  }, [aiBearerToken]);
+  }, [absorbBearerToken, buildAuthHeaders, refreshEntitlements]);
 
   const handleGenerateAiLecture = useCallback(
     async (
@@ -959,11 +966,7 @@ export default function PresentationStudioPage({
               .map(({ c }) => ({ id: c.id, name: c.name }))
           : [];
 
-        const headers: Record<string, string> = {
-          'Content-Type': 'application/json',
-          'X-Requested-With': 'Anatomy360',
-        };
-        if (aiBearerToken) headers.Authorization = `Bearer ${aiBearerToken}`;
+        const headers = await buildAuthHeaders(true);
 
         const res = await fetch('/api/ai/direct-presentation', {
           method: 'POST',
@@ -985,8 +988,11 @@ export default function PresentationStudioPage({
           usage?: { creditsCharged?: number };
         };
 
-        if (data.bearerToken) setAiBearerToken(data.bearerToken);
-        if (data.account) setAiQuota(data.account);
+        absorbBearerToken(data.bearerToken);
+        if (data.account) {
+          setAiQuota(data.account);
+          void refreshEntitlements();
+        }
 
         if (!res.ok || !data.ok || !data.draft) {
           setDirectorError(
@@ -1067,9 +1073,10 @@ export default function PresentationStudioPage({
       }
     },
     [
-      aiBearerToken,
+      absorbBearerToken,
       anatomySex,
       atlas,
+      buildAuthHeaders,
       directorGenerating,
       directorStepCount,
       directorTargetSex,
@@ -1078,6 +1085,7 @@ export default function PresentationStudioPage({
       handleStartRecording,
       maleManifest,
       recordingCap.supported,
+      refreshEntitlements,
       resetRecordingSession,
       sharedManifest,
     ],
