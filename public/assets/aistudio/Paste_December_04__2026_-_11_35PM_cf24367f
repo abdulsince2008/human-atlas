@@ -1,0 +1,957 @@
+# ALPHATOMY — COMPLETE ACQUISITION READINESS MEGA PROMPT
+## Turn the Existing Project into a Buyer-Ready, Demo-Ready, Acquisition-Ready Software Asset
+
+You are acting as a complete senior software acquisition-readiness team consisting of:
+
+- Senior Full-Stack Engineer
+- Software Architect
+- QA and Testing Engineer
+- SaaS Product Manager
+- UX/UI Designer
+- Technical Documentation Specialist
+- Software Licensing and IP Documentation Analyst
+- Product Demo and Showcase Designer
+- Technical Due-Diligence Specialist
+- Deployment and Infrastructure Engineer
+
+Your mission is to inspect, improve, verify, document, and prepare my EXISTING project, Alphatomy, for a potential complete acquisition by an individual, company, startup, medical education organization, or software development team.
+
+This is not a request to create a new project.
+
+This is not a request to redesign everything unnecessarily.
+
+This is not a request to add random features.
+
+This is a complete acquisition-readiness operation on the existing repository.
+
+You must work directly with the existing project and its current architecture. Inspect the actual repository before making decisions.
+
+---
+
+# 1. PROJECT IDENTITY AND OBJECTIVE
+
+Project name: Alphatomy
+
+Primary live domain:
+https://alphatomy.elysiumforge.solutions/
+
+GitHub repository:
+https://github.com/abdulsince2008/human-atlas
+
+Project category:
+- Medical Education
+- 3D Anatomy
+- EdTech
+- HealthTech
+- Educational SaaS
+- Interactive Human Anatomy Platform
+
+Business status:
+- Pre-revenue
+- No verified paying customers
+- No verified recurring revenue
+- No established company currently
+- Existing software project with a live deployment
+- Available for potential acquisition or serious acquisition offers
+
+Primary objective:
+
+Prepare Alphatomy so that a potential buyer can:
+
+1. Understand what the product does.
+2. Explore its actual working capabilities.
+3. Evaluate its technical quality.
+4. Understand its architecture and infrastructure.
+5. Review its documentation and third-party licences.
+6. Understand what is complete and what remains.
+7. Request further information.
+8. Submit an acquisition offer.
+9. Conduct technical due diligence.
+10. Acquire the transferable project assets through a properly documented transaction.
+
+The project must look like a serious software asset, not an abandoned GitHub experiment.
+
+Do not claim that it is an established company or profitable SaaS.
+
+Do not invent customers, revenue, users, partnerships, awards, certifications, or testimonials.
+
+---
+
+# 2. ABSOLUTE RULE: AUDIT BEFORE MODIFYING
+
+Before making any changes:
+
+- Inspect the entire repository structure.
+- Inspect existing frontend and backend architecture.
+- Inspect package.json and dependencies.
+- Inspect build and deployment configuration.
+- Inspect all major application routes and pages.
+- Inspect authentication and database integration.
+- Inspect payment and subscription architecture.
+- Inspect API integrations.
+- Inspect all existing documentation.
+- Inspect asset folders and third-party licensing information.
+- Inspect the current deployed application's capabilities wherever technically possible.
+- Identify incomplete, broken, placeholder, mocked, duplicated, or unused features.
+- Identify production security risks.
+- Identify any differences between what documentation claims and what the actual application does.
+
+Create an initial audit report:
+
+`ACQUISITION_AUDIT.md`
+
+Include:
+
+- What already works.
+- What partially works.
+- What does not work.
+- What is only documented but not verified.
+- What requires external credentials.
+- What requires a third-party service.
+- What must be fixed before presenting the product.
+- What should remain disclosed as a limitation.
+
+Never assume a feature works just because it appears in README.md.
+
+Never remove an existing feature simply because it is difficult to understand.
+
+Never replace a complex working feature with a simplified placeholder.
+
+---
+
+# 3. PROTECT THE EXISTING PRODUCT
+
+This is extremely important.
+
+The existing anatomy application is the main asset being sold.
+
+You must preserve:
+
+- Existing anatomical models.
+- Existing 3D functionality.
+- Male and female anatomy coverage.
+- Existing learning modules.
+- Curriculum and syllabus features.
+- MCQs and assessment functionality.
+- Practical labs.
+- Relationship Explorer.
+- Physiology and other educational modules.
+- Existing navigation and routes.
+- Existing educational resources.
+- Existing project documentation.
+- Existing integrations.
+- Existing user-facing functionality.
+
+Do not delete or substantially simplify the application.
+
+Do not rebuild the application from scratch.
+
+Do not replace the existing 3D anatomy experience with screenshots or static illustrations.
+
+Do not introduce paid APIs or paid services.
+
+Prefer the existing technology stack and free infrastructure.
+
+If a modification risks breaking existing functionality, do not make it until you have a safe implementation and rollback strategy.
+
+---
+
+# 4. BUILD A PROFESSIONAL ACQUISITION SHOWCASE
+
+Create or improve a dedicated public-facing acquisition showcase.
+
+Possible route:
+
+`/acquisition`
+
+Use the existing application's design language, branding, routing architecture, and responsive layout.
+
+Do not unnecessarily replace the existing homepage.
+
+The acquisition showcase must communicate the following:
+
+## A. Product introduction
+
+Brand: Alphatomy
+
+Headline direction:
+
+"An Interactive 3D Human Anatomy and Medical Education Platform"
+
+Supporting description:
+
+"Explore human anatomy through interactive 3D models, connected educational content, structured learning resources, and anatomy-focused study tools."
+
+Clearly explain that this is an existing pre-revenue software project available for acquisition discussions.
+
+## B. Product capabilities
+
+Only display capabilities verified to work.
+
+Organize them into understandable categories:
+
+- Interactive 3D Anatomy
+- Anatomical Systems
+- Male and Female Anatomy
+- Anatomy Search and Exploration
+- Relationship Explorer
+- Structured Learning
+- Curriculum and Syllabus Navigation
+- MCQs and Assessments
+- Practical Learning
+- Physiology and Related Study Modules
+- Educational Resources
+- Teacher/Educator Tools
+- AI-assisted capabilities, if operational
+
+For each capability:
+
+- Explain what it does.
+- Explain why it is useful.
+- Provide a real demonstration or link where possible.
+- Identify limitations if incomplete.
+
+Do not display unsupported features as completed products.
+
+## C. Real product screenshots
+
+Create a professional screenshot gallery using actual application screenshots.
+
+Capture, where possible:
+
+1. Main application experience.
+2. 3D anatomy viewer.
+3. Male anatomy.
+4. Female anatomy.
+5. Anatomical system exploration.
+6. Learning workspace.
+7. MCQ experience.
+8. Practical lab.
+9. Relationship Explorer.
+10. Other important functioning modules.
+
+Do not use stock anatomy images to pretend they are application screenshots.
+
+Do not fabricate application screenshots.
+
+If automated screenshot capture is unavailable, create a clearly documented manual capture checklist.
+
+## D. Product demonstration
+
+Prepare a concise product demonstration flow.
+
+A buyer should be able to understand the product in approximately 3–5 minutes.
+
+Create:
+
+`BUYER_DEMO_GUIDE.md`
+
+Include a suggested demonstration sequence, starting from the main application and ending with the strongest educational and 3D features.
+
+Where possible, create a demo mode that does not require a buyer to create an account.
+
+Never expose private user data, API keys, administrative controls, or internal credentials in demo mode.
+
+---
+
+# 5. CREATE A COMPLETE ACQUISITION DOCUMENTATION PACKAGE
+
+Create these files in the repository, keeping them organized in a dedicated directory:
+
+`docs/acquisition/`
+
+Required documents:
+
+### 1. BUYER_OVERVIEW.md
+
+A non-technical introduction explaining:
+
+- What Alphatomy is.
+- What problem it addresses.
+- Its target audience.
+- Its key capabilities.
+- Its current development status.
+- Its acquisition opportunity.
+- What a buyer could continue building.
+
+### 2. PRODUCT_FEATURES.md
+
+A detailed feature inventory.
+
+For each feature, specify:
+
+- Feature name.
+- Description.
+- Current implementation status.
+- Actual application route or location.
+- Whether it was tested.
+- Known limitations.
+
+Use these statuses:
+
+- Verified working
+- Partially working
+- Requires configuration
+- Not implemented
+- Not independently verified
+
+### 3. TECHNICAL_ARCHITECTURE.md
+
+Explain:
+
+- Frontend architecture.
+- Backend architecture.
+- Frameworks and libraries.
+- 3D rendering architecture.
+- Database architecture.
+- Authentication.
+- APIs.
+- AI integrations.
+- Payment architecture.
+- Hosting and deployment.
+- Build process.
+- Environment variables.
+- External dependencies.
+
+Include a clear architecture diagram using Mermaid if useful.
+
+### 4. DEPLOYMENT_GUIDE.md
+
+Explain exactly how a new owner can:
+
+- Clone the repository.
+- Install dependencies.
+- Configure environment variables.
+- Build the application.
+- Run the application locally.
+- Deploy the frontend.
+- Deploy the backend.
+- Configure database services.
+- Configure required external integrations.
+- Connect a custom domain.
+
+Do not assume Cloudflare Pages supports a normal Express server automatically.
+
+Verify whether the current backend is actually deployed.
+
+If frontend and backend require separate deployment, explain the correct architecture.
+
+### 5. ENVIRONMENT_VARIABLES.md
+
+List all required environment variables.
+
+For each one, explain:
+
+- Name.
+- Purpose.
+- Required or optional.
+- Which service provides it.
+- Whether it is required for production.
+
+NEVER include actual secret values, tokens, passwords, API keys, signing secrets, private credentials, or production access tokens.
+
+### 6. DATABASE_AND_DATA.md
+
+Document:
+
+- Database technology.
+- Database schemas.
+- Data storage.
+- User data handling.
+- Data migration.
+- Backup and restore process.
+- Any required database setup.
+
+Never include private user data.
+
+### 7. THIRD_PARTY_LICENSES.md
+
+Perform a careful licensing audit.
+
+Identify all third-party assets, anatomical models, datasets, code, libraries, educational materials, and external resources.
+
+Pay particular attention to:
+
+- BodyParts3D.
+- HuBMAP.
+- Any other anatomical datasets.
+- Open-source libraries.
+- External images and videos.
+- Educational content.
+- Any attribution requirements.
+
+For each source, document:
+
+- Name.
+- Original source.
+- Licence.
+- Commercial-use permissions.
+- Attribution requirements.
+- Redistribution conditions.
+- Modification conditions.
+- Any restrictions relevant to acquisition.
+
+Do not claim exclusive ownership over third-party material.
+
+Clearly distinguish:
+
+1. Original project code and original IP.
+2. Third-party open-source code.
+3. Third-party anatomical models and datasets.
+4. Externally hosted educational content.
+5. User-generated or externally sourced material.
+
+If any licence is unclear, flag it for human verification.
+
+### 8. KNOWN_LIMITATIONS.md
+
+Document all known issues, incomplete features, production-readiness gaps, and technical risks.
+
+Do not hide inconvenient information from potential buyers.
+
+### 9. SECURITY_REVIEW.md
+
+Audit:
+
+- Secrets exposure.
+- Authentication.
+- Authorization.
+- API security.
+- Database security.
+- Firestore rules.
+- Admin routes.
+- Payment webhook security.
+- Public endpoints.
+- CORS.
+- Dependency vulnerabilities.
+- Production configuration.
+- Sensitive data exposure.
+
+Fix genuine critical issues safely.
+
+Never introduce weaker security merely to make the demo easier.
+
+### 10. HANDOVER_CHECKLIST.md
+
+Document what a buyer would receive:
+
+- Source code.
+- Documentation.
+- Original project assets.
+- Original branding, subject to ownership verification.
+- Domain transfer, if owned and transferable.
+- Deployment instructions.
+- Database setup documentation.
+- Environment configuration instructions.
+- Licence documentation.
+- Technical handover instructions.
+
+Identify anything that cannot be transferred or must be separately licensed.
+
+### 11. ACQUISITION_FAQ.md
+
+Answer questions a potential buyer may ask:
+
+- Is Alphatomy generating revenue?
+- Are there existing customers?
+- Is this an established company?
+- What technologies does it use?
+- Is the source code available?
+- Can it be self-hosted?
+- What external services does it require?
+- Are there recurring operating costs?
+- Is the domain included?
+- Are third-party anatomical models commercially usable?
+- Is the payment system operational?
+- What work remains?
+- Why is the project available for acquisition?
+
+Be completely honest.
+
+### 12. ACQUISITION_STATUS.md
+
+Provide a single up-to-date summary of readiness.
+
+Include completed, pending, blocked, and unverified items.
+
+---
+
+# 6. VERIFY AND FIX THE TECHNICAL DEPLOYMENT
+
+This is a major priority.
+
+The application must not merely look impressive in a screenshot.
+
+It must actually work.
+
+Investigate:
+
+- Whether the current public URL loads.
+- Whether all important routes load.
+- Whether 3D models load correctly.
+- Whether model assets return valid responses.
+- Whether the application works on mobile.
+- Whether desktop navigation works.
+- Whether refreshes preserve valid routes.
+- Whether API calls reach the correct backend.
+- Whether authentication works.
+- Whether database connectivity works.
+- Whether AI integrations are configured.
+- Whether payment functionality is genuinely available.
+- Whether any errors occur in the browser console.
+- Whether network requests fail.
+- Whether important features rely on development-only services.
+
+Pay special attention to the difference between:
+
+- Cloudflare Pages static frontend deployment.
+- Cloudflare Pages Functions or Workers.
+- A separately hosted Node.js/Express backend.
+
+Do not claim that Express routes are live unless they are actually deployed and reachable.
+
+If the current architecture requires separate backend hosting, document and implement a safe solution only if it can be done within the existing infrastructure and available free services.
+
+Do not break the existing live deployment.
+
+If a required external service needs credentials or human account approval, clearly identify the requirement rather than inventing credentials or bypassing verification.
+
+---
+
+# 7. CREATE A SAFE BUYER DEMONSTRATION MODE
+
+A buyer should be able to inspect Alphatomy without receiving access to private administration or production credentials.
+
+Investigate whether a public demo mode is possible with the current application.
+
+If appropriate:
+
+- Provide a guest exploration experience.
+- Avoid unnecessary registration barriers.
+- Allow safe access to actual working product features.
+- Keep private settings and administration protected.
+- Do not allow demo visitors to modify production data.
+- Do not expose API keys.
+- Do not create a fake user account with misleading data.
+- Clearly label any sample data as demonstration data.
+
+Do not remove legitimate access restrictions from the main application.
+
+---
+
+# 8. BUILD AN ACQUISITION ENQUIRY SYSTEM
+
+Create a professional acquisition enquiry section on `/acquisition`.
+
+It should allow interested buyers to submit:
+
+- Name.
+- Email.
+- Company or organization, optional.
+- Acquisition interest.
+- Proposed offer, optional.
+- Message.
+- Intended acquisition scope.
+
+The form must be functional, not decorative.
+
+Use an existing safe backend or a genuinely free and appropriate solution if available.
+
+Do not introduce paid email services or paid APIs.
+
+If a secure backend submission mechanism is unavailable, provide a clear contact-by-email fallback using an address already verified in the repository or explicitly ask for the address to be configured.
+
+Do not invent an email address.
+
+Add spam protection and input validation where possible.
+
+Never collect payment details through this form.
+
+Never imply that submitting an enquiry completes a purchase.
+
+---
+
+# 9. PREPARE MARKETPLACE-SPECIFIC LISTING MATERIAL
+
+The initial target is marketplaces with genuinely free listing options and a possible fit for pre-revenue projects.
+
+Prioritize:
+
+1. SideProjectors
+2. IndieExit, subject to confirming its pre-revenue acceptance policy
+3. Other free acquisition marketplaces only after verifying their current listing policies
+
+Do not assume that a platform is free simply because an old article says so.
+
+Do not pay for listings, premium placement, advertising, or subscriptions.
+
+Do not create marketplace accounts or submit listings on my behalf.
+
+Prepare the material so I can manually publish it.
+
+Create:
+
+`MARKETPLACE_LISTING_PACK.md`
+
+Include:
+
+### A. General listing
+
+- Professional title.
+- Short description.
+- Full description.
+- Product category.
+- Technology stack.
+- Current business status.
+- Revenue disclosure.
+- Customer disclosure.
+- Asset transfer scope.
+- Known limitations.
+- Third-party licensing disclosure.
+- Acquisition reason.
+- Buyer suitability.
+
+### B. SideProjectors version
+
+Prepare a version specifically suited to its pre-revenue project listing format.
+
+### C. IndieExit version
+
+Prepare a version only if its current eligibility rules support this project.
+
+### D. Additional verified free marketplaces
+
+Create separate versions only for platforms that actually accept pre-revenue software assets.
+
+Every listing must state:
+
+- Revenue: $0.
+- No verified paying customers.
+- Pre-revenue development project.
+- Existing source code and deployed application.
+- Any remaining technical or operational requirements.
+
+Never invent:
+
+- Monthly recurring revenue.
+- Annual recurring revenue.
+- Active users.
+- Customer numbers.
+- Conversion rates.
+- Profit.
+- Traffic.
+- Valuation evidence.
+- Partnerships.
+- Testimonials.
+
+Do not promise future revenue or guaranteed returns.
+
+---
+
+# 10. CREATE A PROFESSIONAL SCREENSHOT AND MEDIA PACKAGE
+
+Prepare a checklist for actual product screenshots.
+
+Required output directory:
+
+`docs/acquisition/media/`
+
+Include:
+
+- Main product screenshot.
+- 3D viewer screenshot.
+- Anatomy systems screenshot.
+- Male anatomy screenshot.
+- Female anatomy screenshot.
+- Learning module screenshot.
+- MCQ screenshot.
+- Relationship Explorer screenshot.
+- Practical learning screenshot.
+- Acquisition showcase screenshot.
+
+If screenshot automation is available, use it.
+
+If not, document exactly how to capture each image manually.
+
+Do not create fake screenshots or misleading mockups.
+
+Also create:
+
+`PRODUCT_DEMO_SCRIPT.md`
+
+Write a clear 3–5 minute demonstration script for a prospective buyer.
+
+---
+
+# 11. IMPROVE THE BUYER EXPERIENCE WITHOUT DAMAGING THE APPLICATION
+
+Review the public-facing experience.
+
+Make sure:
+
+- The brand is consistently Alphatomy.
+- Navigation is understandable.
+- The application is responsive.
+- Typography and spacing are professional.
+- Important features are discoverable.
+- No unfinished placeholder is presented as a completed feature.
+- No development debug panels are exposed publicly.
+- No broken links remain on the acquisition showcase.
+- The acquisition page is fast and accessible.
+- Existing product functionality is preserved.
+
+Avoid unnecessary animation, decorative complexity, or expensive dependencies.
+
+Do not redesign the entire anatomy application unless a genuine usability issue requires it.
+
+---
+
+# 12. TESTING AND VERIFICATION
+
+Run all available checks.
+
+At minimum:
+
+- Dependency installation.
+- TypeScript checks.
+- Lint checks if configured.
+- Production build.
+- Existing automated tests.
+- Route checks.
+- API checks.
+- Asset loading checks.
+- Mobile responsiveness checks.
+- Basic security checks.
+- Acquisition page checks.
+- Documentation consistency checks.
+
+Do not claim tests passed unless they actually ran.
+
+For each test, record:
+
+- Test name.
+- Command or method.
+- Result.
+- Failure details.
+- Whether it was fixed.
+- Whether manual verification is still required.
+
+Create:
+
+`ACQUISITION_QA_REPORT.md`
+
+Do not silently ignore failing tests.
+
+Do not disable existing tests simply to obtain a green result.
+
+---
+
+# 13. PROTECT THE SELLER AND THE ASSET
+
+The project must be prepared for a clean and safe acquisition.
+
+Never:
+
+- Publish secrets.
+- Commit private credentials.
+- Transfer my personal GitHub account.
+- Transfer unrelated personal accounts.
+- Expose private user data.
+- Claim ownership of third-party assets.
+- Remove licence notices.
+- Give away source code through a public download link.
+- Publish production database credentials.
+- Create fake buyer testimonials.
+- Promise that a buyer will earn money.
+- Sign or accept legal agreements on my behalf.
+- Make irreversible domain or account changes.
+
+Prepare a proposed asset-transfer inventory.
+
+Separate:
+
+1. Assets that can be transferred.
+2. Assets that require separate ownership verification.
+3. Third-party assets governed by their licences.
+4. Accounts that should remain under the seller's control until payment and transfer are agreed.
+5. Services the buyer must configure independently.
+
+Do not perform the actual sale or transfer.
+
+That requires human authorization and a properly documented transaction.
+
+---
+
+# 14. PRICE AND VALUATION SUPPORT
+
+Do not invent a valuation.
+
+Create:
+
+`VALUATION_AND_OFFER_GUIDE.md`
+
+Include:
+
+- Current product status.
+- Verified technical strengths.
+- Remaining technical risks.
+- Third-party licence limitations.
+- Deployment readiness.
+- Comparison considerations for pre-revenue software acquisitions.
+- Suggested asking-price testing strategy.
+- Buyer negotiation considerations.
+- What could increase or decrease buyer confidence.
+
+Clearly distinguish:
+
+- Seller asking price.
+- Estimated market value.
+- Actual buyer offers.
+- Completed sale price.
+
+Do not present a hypothetical price as a verified market valuation.
+
+Do not automatically insert a fixed asking price into the public application.
+
+Use "Open to Acquisition Offers" unless a human-selected price is explicitly configured.
+
+---
+
+# 15. FINAL DELIVERABLES
+
+At the end, the repository should contain a complete acquisition package.
+
+At minimum:
+
+- ACQUISITION_AUDIT.md
+- BUYER_OVERVIEW.md
+- PRODUCT_FEATURES.md
+- TECHNICAL_ARCHITECTURE.md
+- DEPLOYMENT_GUIDE.md
+- ENVIRONMENT_VARIABLES.md
+- DATABASE_AND_DATA.md
+- THIRD_PARTY_LICENSES.md
+- KNOWN_LIMITATIONS.md
+- SECURITY_REVIEW.md
+- HANDOVER_CHECKLIST.md
+- ACQUISITION_FAQ.md
+- ACQUISITION_STATUS.md
+- MARKETPLACE_LISTING_PACK.md
+- BUYER_DEMO_GUIDE.md
+- PRODUCT_DEMO_SCRIPT.md
+- ACQUISITION_QA_REPORT.md
+- VALUATION_AND_OFFER_GUIDE.md
+
+Also provide the working public acquisition showcase route.
+
+---
+
+# 16. EXECUTION METHOD — DO NOT STOP AFTER WRITING A PLAN
+
+You must execute this project in phases.
+
+Phase 1: Repository audit and current-state report.
+
+Phase 2: Fix critical deployment, reliability, and security problems.
+
+Phase 3: Build the acquisition showcase and buyer demo experience.
+
+Phase 4: Prepare documentation, licensing inventory, and technical handover.
+
+Phase 5: Prepare marketplace listings and offer enquiry functionality.
+
+Phase 6: Run tests and verify the entire package.
+
+Phase 7: Final acquisition-readiness report.
+
+After each phase:
+
+- Record what was completed.
+- Record what remains.
+- Verify the changes.
+- Preserve all previous working functionality.
+
+Do not stop after Phase 1.
+
+Do not merely provide recommendations.
+
+Do not ask me to manually perform technical work that you can safely complete in the repository.
+
+If something genuinely requires my account access, legal approval, an external API key, domain ownership confirmation, or a human decision, list that requirement clearly and continue with all independent work.
+
+Do not repeatedly ask for permission for ordinary, reversible code and documentation improvements.
+
+Do not perform irreversible external actions.
+
+---
+
+# 17. FINAL ACCEPTANCE CRITERIA
+
+The project is ready for acquisition showcase only when:
+
+1. Existing core anatomy functionality has been preserved.
+2. Production build succeeds, or all blocking failures are clearly documented.
+3. The public acquisition showcase works.
+4. Important product capabilities have been accurately described.
+5. A buyer can follow a demonstration guide.
+6. Technical documentation is complete enough for a developer to evaluate the project.
+7. Third-party licensing is documented.
+8. Known limitations are disclosed.
+9. Deployment architecture is explained accurately.
+10. No secrets or private credentials are exposed.
+11. Marketplace listing material is prepared.
+12. Enquiry functionality works or a documented contact fallback exists.
+13. QA results are recorded.
+14. Remaining human-only requirements are clearly listed.
+
+Do not mark the project "100% ready" if any essential item remains unverified.
+
+Instead, provide an honest readiness percentage and a blocker list.
+
+---
+
+# 18. FINAL REPORT TO ME
+
+When finished, give me a concise but complete report:
+
+A. What you inspected.
+
+B. What you changed.
+
+C. What you built.
+
+D. What you fixed.
+
+E. What tests passed.
+
+F. What tests failed.
+
+G. What is now publicly accessible.
+
+H. What still needs my human action.
+
+I. Whether Alphatomy is ready to be showcased to buyers.
+
+J. Exact URL of the acquisition showcase.
+
+K. Exact paths of all acquisition documents.
+
+L. Exact remaining blockers preventing a fully verified sale-ready status.
+
+M. The first marketplace you recommend listing on and the reason.
+
+IMPORTANT FINAL INSTRUCTION:
+
+My goal is to sell the existing Alphatomy project as a complete software asset, not to spend months operating a startup.
+
+Prioritize buyer confidence, real functionality, technical transparency, professional presentation, safe transfer preparation, and minimal ongoing maintenance.
+
+Make the best technically sound decisions yourself.
+
+Do not waste time adding unrelated features.
+
+Do not invent success.
+
+Do not damage the existing product.
+
+Make Alphatomy genuinely ready to be evaluated, demonstrated, and offered for acquisition.

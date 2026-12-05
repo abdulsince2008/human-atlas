@@ -28,7 +28,8 @@ export type AppRoute =
   | 'terms'
   | 'privacy'
   | 'refunds'
-  | 'contact';
+  | 'contact'
+  | 'acquisition';
 
 export type ToolCategoryId =
   | 'learn'
@@ -113,6 +114,7 @@ export const ALL_APP_ROUTES: readonly AppRoute[] = [
   'privacy',
   'refunds',
   'contact',
+  'acquisition',
 ] as const;
 
 export const PLATFORM_TOOLS: PlatformToolEntry[] = [
@@ -440,6 +442,18 @@ export const PLATFORM_TOOLS: PlatformToolEntry[] = [
     icon: 'mail',
     actionLabel: 'Open Support',
   },
+  {
+    id: 'acquisition',
+    route: 'acquisition',
+    hash: '#/acquisition',
+    category: 'commercial_legal',
+    title: 'Acquisition & Buyer Overview',
+    technicalTitle: 'Due Diligence, Live Demo Walkthrough & Acquisition Enquiry',
+    summary: 'Inspect verified architecture, IP licenses, known limitations, guided demo steps, and submit acquisition enquiries.',
+    bestFor: 'Prospective acquirers, technical reviewers, and strategic education partners',
+    icon: 'shield',
+    actionLabel: 'Open Acquisition Brief',
+  },
 ];
 
 const TOOL_BY_ROUTE = new Map<AppRoute, PlatformToolEntry>(
@@ -550,6 +564,7 @@ export const ROUTE_DISPLAY_NAMES: Record<AppRoute, string> = {
   privacy: 'Privacy Policy',
   refunds: 'Refund Policy',
   contact: 'Contact & Support',
+  acquisition: 'Acquisition Overview',
 };
 
 export interface TrackMappingOutcome {

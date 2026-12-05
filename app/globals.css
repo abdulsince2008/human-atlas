@@ -1645,12 +1645,25 @@ button:disabled {
 }
 
 @media (min-width: 768px) {
+  .explorer-header {
+    gap: 16px;
+  }
+
+  .explorer-identity {
+    min-width: 190px;
+  }
+
   .model-sex-switcher {
-    margin-inline: auto;
+    margin-inline: 0 auto 0 auto;
   }
 }
 
-@media (max-width: 1200px) and (min-width: 768px) {
+@media (max-width: 1360px) and (min-width: 768px) {
+  .explorer-top-actions {
+    gap: 6px;
+    flex-wrap: nowrap;
+  }
+
   .explorer-top-actions kbd {
     display: none;
   }
@@ -1663,7 +1676,7 @@ button:disabled {
   }
 
   .model-sex-switcher button {
-    min-width: 58px;
+    min-width: 56px;
     padding: 0 10px;
     height: 30px;
   }

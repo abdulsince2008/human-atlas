@@ -125,6 +125,24 @@ export const teacherReferralProfiles = pgTable('teacher_referral_profiles', {
   updatedAt: bigint('updated_at', { mode: 'number' }).notNull(),
 });
 
+export const acquisitionEnquiries = pgTable(
+  'acquisition_enquiries',
+  {
+    id: text('id').primaryKey(),
+    referenceCode: text('reference_code').notNull().unique(),
+    name: text('name').notNull(),
+    email: text('email').notNull(),
+    organization: text('organization'),
+    interestType: text('interest_type').notNull(),
+    offerOrBudget: text('offer_or_budget'),
+    message: text('message').notNull(),
+    sourceRoute: text('source_route').notNull().default('/acquisition'),
+    status: text('status').notNull().default('received'),
+    createdAt: bigint('created_at', { mode: 'number' }).notNull(),
+  },
+  (table) => [index('idx_pg_acq_enquiries_created').on(table.createdAt)],
+);
+
 export const billingAccountsRelations = relations(billingAccounts, ({ many }) => ({
   transactions: many(billingTransactions),
 }));

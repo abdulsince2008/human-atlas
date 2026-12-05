@@ -7,6 +7,11 @@ import {
   type QuotaTransaction,
   type SubscriptionPlanId,
 } from '../app/ai/quota';
+import {
+  buildAcquisitionReferenceCode,
+  type PersistedAcquisitionEnquiryRecord,
+  type ValidatedAcquisitionEnquiry,
+} from '../app/commercial/acquisition';
 import type { CommercialPlanId } from '../app/commercial/commercial-config';
 import {
   calculateCommissionCents,
@@ -1120,5 +1125,41 @@ export class D1BillingStore {
     const legacyAi = await this.toLegacyAiEntitlementAccount(record);
     const txs = await this.getTransactionsForAccount(record.accountId, 12);
     return buildPublicEntitlementSummary(record, legacyAi, txs, nowMs);
+  }
+
+  async createAcquisitionEnquiry(
+    input: ValidatedAcquisitionEnquiry,
+  ): Promise<PersistedAcquisitionEnquiryRecord> {
+    const id = `inq_${randomHexId(10)}`;
+    const referenceCode = buildAcquisitionReferenceCode(id);
+    const now = Date.now();
+    await this.db
+      .prepare(
+        `INSERT INTO acquisition_enquiries (
+          id, reference_code, name, email, organization, interest_type,
+          offer_or_budget, message, source_route, status, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'received', ?)`,
+      )
+      .bind(
+        id,
+        referenceCode,
+        input.name,
+        input.email,
+        input.organization,
+        input.interestType,
+        input.offerOrBudget,
+        input.message,
+        input.sourceRoute,
+        now,
+      )
+      .run();
+
+    return {
+      id,
+      referenceCode,
+      ...input,
+      status: 'received',
+      createdAt: now,
+    };
   }
 }

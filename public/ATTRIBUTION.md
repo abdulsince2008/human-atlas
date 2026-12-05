@@ -1,4 +1,6 @@
-# Anatomy data attribution
+# Alphatomy — Anatomy Data Attribution
+
+## 1. Adult Male Base Reference (`BodyParts3D 4.0`)
 
 BodyParts3D, © The Database Center for Life Science licensed under CC Attribution 4.0 International.
 
@@ -9,21 +11,15 @@ BodyParts3D, © The Database Center for Life Science licensed under CC Attributi
 - English names and relationships: IS-A and PART-OF concept, element, and inclusion tables from the same archive.
 - Publication: Mitsuhashi et al. (2009), BodyParts3D: 3D structure database for anatomical concepts. https://doi.org/10.1093/nar/gkn613
 
-Adaptations: axes and units converted from millimeters/Z-up to meters/Y-up; translated to rest at the stage; geometry simplified using meshoptimizer with 0.2% relative error limit per structure; normals quantized to signed 16-bit; packed into binary chunks; curated display system groupings and colors. The source contains 2,234 individual OBJ meshes; all remain represented. The combined hierarchy contains 3,432 named FMA concepts, which may reference multiple meshes. Original source identity is preserved in the manifest.
+Adaptations: axes and units converted from millimeters/Z-up to meters/Y-up; translated to rest at the stage; geometry simplified using meshoptimizer with 0.2% relative error limit per structure; normals quantized to signed 16-bit; packed into 15 binary chunks (`public/models/body-0..14.bin.gz`); curated display system groupings and colors. The base source contains 2,234 individual OBJ meshes mapped across 3,432 named FMA hierarchy entries. Original source identity is preserved in the manifest.
 
-Source OBJ comments mention an older CC BY-SA 2.1 Japan license. The official current database license linked above supersedes that legacy text and explicitly permits redistribution and adaptation under CC BY 4.0.
+## 2. Multi-Layer HuBMAP Human Reference Atlas Overlays (`CC BY 4.0`)
 
-BodyParts3D represents an adult male reference anatomy based on TARO MRI and anatomical illustration refinements. It is not a complete model of every possible human anatomical structure or variation. This interface is educational and is not a clinical tool.
+Current releases bundle **159 direct HuBMAP HRA 3D Reference Object Library meshes** (`CC BY 4.0`) paired with **8 co-registered female procedural reconstructions** across 4 overlay manifests (`2,401` total distinct bundled meshes; `2,301` active Male parts; `2,328` active Female parts):
 
-## Historical assets (not included in the current release)
+- **Shared Enhancements (`public/models/shared/`):** `47` direct HuBMAP meshes (`Spinal Cord v1.1`, `Liver v1.2`, `Palatine Tonsil v1.1`, `Kidney v1.2`).
+- **Male Enhancements (`public/models/male/`):** `20` direct HuBMAP meshes (`Male Pelvis v1.3`, `Bladder v1.2`, `Prostate v1.2`, `Male Vasculature v1.3`).
+- **Adult Female Overlay v3.0 (`public/models/female/`):** `84` direct HuBMAP meshes (`55` HRA v1.5 Visible Human Female `DOI: 10.48539/HBM352.BTSQ.586` + `16` HRA v1.1 Mammary Gland + `13` HRA v1.3 Female Pelvic Blood Vasculature) paired with `8` co-registered procedural reconstructions (`HF_URETHRA`, `HF_ENDOMETRIUM`, `HF_CLITORIS`, `HF_VESTIBULAR_BULBS`, `HF_BARTHOLIN_GLANDS`, `HF_LABIA_MINORA`, `HF_LABIA_MAJORA`, `HF_MONS_PUBIS`) totaling `92` parts (`133,837` triangles), replacing `45` male-specific/pelvic meshes.
+- **Optional Full-Term Placenta Layer (`public/models/optional/`):** `8` direct HuBMAP meshes (`HRA v1.1` placenta, amnion & umbilical vessels, toggled OFF by default).
 
-Earlier repository revisions included female reference anatomy: Kristen Browne and Heidi Schlehlein, Human Reference Atlas / HuBMAP, *3D Reference Organ Set for Female v1.5* (2023). CC BY 4.0. Geometry adapted for this viewer.
-
-- Source DOI: https://doi.org/10.48539/HBM352.BTSQ.586
-- Dataset: https://lod.humanatlas.io/ref-organ/united-female/v1.5
-- Original GLB: https://cdn.humanatlas.io/digital-objects/ref-organ/united-female/v1.5/assets/3d-vh-f-united.glb
-- License: https://creativecommons.org/licenses/by/4.0/
-
-Adaptations: translated native meter/Y-up coordinates onto the stage, coincident vertices welded and source normals averaged, geometry simplified with a 0.2% per-structure relative error bound, and normals quantized. Colors and display systems are curated for this interface. All 888 source meshes are represented, with 1,073 source nodes available as selectable individual or compound concepts.
-
-This is a reference assembly with whole-body surface and selected organs, including female reproductive anatomy. Its skeleton and muscle coverage is partial. It is not a complete model of every human structure or a single-person scan. Eight placenta/umbilical structures are classified under Pregnancy reference and hidden by default.
+Female 3D mode reuses `2,189` BodyParts3D adult male meshes outside the female pelvis, urinary bladder/urethra, female pelvic vessels, reproductive organs, and mammary glands. Alphatomy is an educational reference platform and is not a clinical or surgical planning tool.

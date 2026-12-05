@@ -42,42 +42,60 @@ const SearchPage = lazy(() => import('./pages/SearchPage'));
 const SyllabusNavigatorPage = lazy(() => import('./pages/SyllabusNavigatorPage'));
 const SystemsPage = lazy(() => import('./pages/SystemsPage'));
 const TermsPage = lazy(() => import('./pages/TermsPage'));
+const AcquisitionPage = lazy(() => import('./pages/AcquisitionPage'));
+
+function matchRouteSegment(seg: string): AppRoute | null {
+  if (seg === 'study') return 'study';
+  if (seg === 'explorer' || seg === '3d') return 'explorer';
+  if (seg === 'present' || seg === 'presentation' || seg === 'studio') return 'present';
+  if (seg === 'systems' || seg === 'reference') return 'systems';
+  if (seg === 'relationships') return 'relationships';
+  if (seg === 'learn') return 'learn';
+  if (seg === 'practical-lab' || seg === 'lab') return 'practical-lab';
+  if (seg === 'dashboard') return 'dashboard';
+  if (seg === 'revision' || seg === 'flashcards') return 'revision';
+  if (seg === 'bookmarks') return 'bookmarks';
+  if (seg === 'physiology') return 'physiology';
+  if (seg === 'histology') return 'histology';
+  if (seg === 'clinical') return 'clinical';
+  if (seg === 'quiz' || seg === 'quizzes') return 'quiz';
+  if (seg === 'atlases') return 'atlases';
+  if (seg === 'syllabus' || seg === 'syllabi' || seg === 'curricula') return 'syllabus';
+  if (seg === 'educator' || seg === 'teacher' || seg === 'professor') return 'educator';
+  if (seg === 'search') return 'search';
+  if (seg === 'tools' || seg === 'all-tools') return 'tools';
+  if (seg === 'about' || seg === 'licenses') return 'about';
+  if (seg === 'features') return 'features';
+  if (seg === 'pricing' || seg === 'plans') return 'pricing';
+  if (seg === 'terms' || seg === 'terms-and-conditions') return 'terms';
+  if (seg === 'privacy' || seg === 'privacy-policy') return 'privacy';
+  if (seg === 'refunds' || seg === 'refund-policy') return 'refunds';
+  if (seg === 'contact' || seg === 'support') return 'contact';
+  if (seg === 'acquisition' || seg === 'acquire' || seg === 'buyer-demo') return 'acquisition';
+  return null;
+}
 
 function parseRouteFromHash(): AppRoute {
-  const hash = window.location.hash.replace(/^#\/?/, '').split('?')[0].toLowerCase();
-  if (hash === 'study') return 'study';
-  if (hash === 'explorer' || hash === '3d') return 'explorer';
-  if (hash === 'present' || hash === 'presentation' || hash === 'studio') return 'present';
-  if (hash === 'systems' || hash === 'reference') return 'systems';
-  if (hash === 'relationships') return 'relationships';
-  if (hash === 'learn') return 'learn';
-  if (hash === 'practical-lab' || hash === 'lab') return 'practical-lab';
-  if (hash === 'dashboard') return 'dashboard';
-  if (hash === 'revision' || hash === 'flashcards') return 'revision';
-  if (hash === 'bookmarks') return 'bookmarks';
-  if (hash === 'physiology') return 'physiology';
-  if (hash === 'histology') return 'histology';
-  if (hash === 'clinical') return 'clinical';
-  if (hash === 'quiz' || hash === 'quizzes') return 'quiz';
-  if (hash === 'atlases') return 'atlases';
-  if (hash === 'syllabus' || hash === 'syllabi' || hash === 'curricula') return 'syllabus';
-  if (hash === 'educator' || hash === 'teacher' || hash === 'professor') return 'educator';
-  if (hash === 'search') return 'search';
-  if (hash === 'tools' || hash === 'all-tools') return 'tools';
-  if (hash === 'about' || hash === 'licenses') return 'about';
-  if (hash === 'features') return 'features';
-  if (hash === 'pricing' || hash === 'plans') return 'pricing';
-  if (hash === 'terms' || hash === 'terms-and-conditions') return 'terms';
-  if (hash === 'privacy' || hash === 'privacy-policy') return 'privacy';
-  if (hash === 'refunds' || hash === 'refund-policy') return 'refunds';
-  if (hash === 'contact' || hash === 'support') return 'contact';
+  const hashSeg = window.location.hash.replace(/^#\/?/, '').split('?')[0].toLowerCase().trim();
+  if (hashSeg) {
+    return matchRouteSegment(hashSeg) ?? 'home';
+  }
+  const pathSeg = window.location.pathname
+    .replace(/^\/+|\/+$/g, '')
+    .split('/')[0]
+    .toLowerCase()
+    .trim();
+  if (pathSeg) {
+    return matchRouteSegment(pathSeg) ?? 'home';
+  }
   return 'home';
 }
 
 function parseHashParams(): URLSearchParams {
   if (typeof window === 'undefined') return new URLSearchParams();
-  const query = window.location.hash.split('?')[1] ?? '';
-  return new URLSearchParams(query);
+  const hashQuery = window.location.hash.split('?')[1];
+  if (hashQuery) return new URLSearchParams(hashQuery);
+  return new URLSearchParams(window.location.search);
 }
 
 function parsePresentationIdFromHash(): string | null {
@@ -331,12 +349,18 @@ export default function Home() {
     syncFromHash(false);
     const onHash = () => syncFromHash(true);
     window.addEventListener('hashchange', onHash);
-    return () => window.removeEventListener('hashchange', onHash);
+    window.addEventListener('popstate', onHash);
+    return () => {
+      window.removeEventListener('hashchange', onHash);
+      window.removeEventListener('popstate', onHash);
+    };
   }, []);
 
   const navigate = useCallback((next: AppRoute) => {
     const targetHash = next === 'home' ? '#/' : `#/${next}`;
-    if (window.location.hash !== targetHash) {
+    if (window.location.pathname && window.location.pathname !== '/') {
+      window.history.replaceState(null, '', `/${window.location.search || ''}${targetHash}`);
+    } else if (window.location.hash !== targetHash) {
       window.location.hash = targetHash;
     }
     setRoute(next);
@@ -932,6 +956,8 @@ export default function Home() {
               {route === 'refunds' && <RefundPolicyPage onNavigate={navigate} />}
 
               {route === 'contact' && <ContactPage onNavigate={navigate} />}
+
+              {route === 'acquisition' && <AcquisitionPage onNavigate={navigate} />}
 
               {route === 'present' && (
                 <Suspense

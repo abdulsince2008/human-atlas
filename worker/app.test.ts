@@ -1216,4 +1216,170 @@ test('Whop webhook attributes accountId & teacher referralCode nested inside dat
   }
 });
 
+test('Acquisition enquiry endpoints enforce security controls, persist cleanly in D1, and rate limit IP bursts', async () => {
+  const { db, raw } = createMockD1Database();
+  try {
+    const env = createBaseEnv(db, {
+      ACQUISITION_CONTACT_EMAIL: 'deals@alphatomy.example',
+    });
+
+    // 1. Public config exposes open-to-offers status without leaking secrets
+    const cfgRes = await handleEdgeRequest(
+      new Request('https://alphatomy.elysiumforge.solutions/api/acquisition/config'),
+      env,
+    );
+    assert.equal(cfgRes.status, 200);
+    const cfgJson = (await cfgRes.json()) as {
+      ok: boolean;
+      status: string;
+      statusLabel: string;
+      enquiryBackendReady: boolean;
+      contactEmail: string | null;
+    };
+    assert.equal(cfgJson.ok, true);
+    assert.equal(cfgJson.status, 'open_to_offers');
+    assert.equal(cfgJson.statusLabel, 'Open to Acquisition Offers');
+    assert.equal(cfgJson.enquiryBackendReady, true);
+    assert.equal(cfgJson.contactEmail, 'deals@alphatomy.example');
+
+    // 2. Worker wrapper adds baseline hardening headers
+    const wrappedRes = await workerEntry.fetch(
+      new Request('https://alphatomy.elysiumforge.solutions/api/acquisition/config'),
+      env,
+    );
+    assert.equal(wrappedRes.status, 200);
+    assert.equal(wrappedRes.headers.get('X-Content-Type-Options'), 'nosniff');
+    assert.equal(wrappedRes.headers.get('Referrer-Policy'), 'strict-origin-when-cross-origin');
+
+    // 3. GET /api/acquisition/enquiries must remain closed (404) so PII cannot be enumerated publicly
+    const listRes = await handleEdgeRequest(
+      new Request('https://alphatomy.elysiumforge.solutions/api/acquisition/enquiries'),
+      env,
+    );
+    assert.equal(listRes.status, 404);
+
+    // 4. Reject missing Origin / custom header
+    const csrfRes = await handleEdgeRequest(
+      new Request('https://alphatomy.elysiumforge.solutions/api/acquisition/enquiries', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'cf-connecting-ip': '198.51.100.10' },
+        body: JSON.stringify({
+          name: 'Buyer One',
+          email: 'buyer1@firm.com',
+          message: 'Interested in full codebase acquisition.',
+        }),
+      }),
+      env,
+    );
+    assert.equal(csrfRes.status, 403);
+
+    // 5. Reject honeypot traps cleanly
+    const spamRes = await handleEdgeRequest(
+      new Request('https://alphatomy.elysiumforge.solutions/api/acquisition/enquiries', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: 'https://alphatomy.elysiumforge.solutions',
+          'cf-connecting-ip': '198.51.100.11',
+        },
+        body: JSON.stringify({
+          name: 'Spam Bot',
+          email: 'spam@firm.com',
+          message: 'Interested in buying everything right now.',
+          companyWebsite: 'https://spam-link.invalid',
+        }),
+      }),
+      env,
+    );
+    assert.equal(spamRes.status, 400);
+    const spamJson = (await spamRes.json()) as { code: string };
+    assert.equal(spamJson.code, 'HONEYPOT_TRIGGERED');
+
+    // 6. Valid enquiry with SQL quotes persists safely to D1 and returns ACQ- reference code
+    const okRes = await handleEdgeRequest(
+      new Request('https://alphatomy.elysiumforge.solutions/api/acquisition/enquiries', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: 'https://alphatomy.elysiumforge.solutions',
+          'cf-connecting-ip': '198.51.100.12',
+        },
+        body: JSON.stringify({
+          name: "Dr. Sarah O'Neil",
+          email: 'sarah@medlearn.org',
+          organization: "St. Jude's Anatomy Dept",
+          interestType: 'full_acquisition',
+          offerOrBudget: 'Flexible — request diligence call',
+          message: "Reviewing Alphatomy's WebGL asset pipeline and curriculum data pack for acquisition.",
+        }),
+      }),
+      env,
+    );
+    assert.equal(okRes.status, 201);
+    const okJson = (await okRes.json()) as {
+      ok: boolean;
+      enquiryId: string;
+      referenceCode: string;
+      status: string;
+    };
+    assert.equal(okJson.ok, true);
+    assert.match(okJson.referenceCode, /^ACQ-[A-Z0-9]{6}$/);
+    assert.equal(okJson.status, 'received');
+
+    const storedRow = raw
+      .prepare('SELECT id, reference_code, name, email, organization FROM acquisition_enquiries WHERE id = ?')
+      .get(okJson.enquiryId) as { id: string; reference_code: string; name: string; email: string; organization: string } | undefined;
+    assert.ok(storedRow);
+    assert.equal(storedRow.reference_code, okJson.referenceCode);
+    assert.equal(storedRow.name, "Dr. Sarah O'Neil");
+    assert.equal(storedRow.email, 'sarah@medlearn.org');
+    assert.equal(storedRow.organization, "St. Jude's Anatomy Dept");
+
+    // 7. Rate limit enforces 5 submissions per IP window and returns 429 on 6th attempt
+    const burstIp = '198.51.100.77';
+    for (let i = 0; i < 5; i++) {
+      const r = await handleEdgeRequest(
+        new Request('https://alphatomy.elysiumforge.solutions/api/acquisition/enquiries', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Requested-With': 'Anatomy360',
+            'cf-connecting-ip': burstIp,
+          },
+          body: JSON.stringify({
+            name: `Burst Buyer ${i}`,
+            email: `buyer${i}@example.org`,
+            message: 'Checking rate limit thresholds for security diligence.',
+          }),
+        }),
+        env,
+      );
+      assert.equal(r.status, 201);
+    }
+
+    const blockedRes = await handleEdgeRequest(
+      new Request('https://alphatomy.elysiumforge.solutions/api/acquisition/enquiries', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'Anatomy360',
+          'cf-connecting-ip': burstIp,
+        },
+        body: JSON.stringify({
+          name: 'Burst Buyer 6',
+          email: 'buyer6@example.org',
+          message: 'Should be rejected by sliding-window IP rate limit.',
+        }),
+      }),
+      env,
+    );
+    assert.equal(blockedRes.status, 429);
+    const blockedJson = (await blockedRes.json()) as { code: string };
+    assert.equal(blockedJson.code, 'ENQUIRY_RATE_LIMITED');
+  } finally {
+    raw.close();
+  }
+});
+
+
 

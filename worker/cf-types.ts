@@ -81,6 +81,7 @@ export interface EdgeEnv {
   COMMERCIAL_PRODUCT_CATEGORY_APPROVED?: string;
   COMMERCIAL_POLICIES_PUBLISHED?: string;
   COMMERCIAL_LIVE_CHECKOUT_ENABLED?: string;
+  ACQUISITION_CONTACT_EMAIL?: string;
 }
 
 export interface PagesFunctionContext {

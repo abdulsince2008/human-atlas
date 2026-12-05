@@ -1,6 +1,6 @@
-# Anatomy 360
+# Alphatomy
 
-**Anatomy 360** is a connected, searchable, syllabus-aware 3D human anatomy and human sciences learning platform for Grades 6–12, FSc pre-medical, MDCAT, CBSE, A-Level, MBBS/MD, nursing/allied health, BS/MPhil/PhD biosciences, and educators. Built with React, TypeScript, Three.js, Express (`server.ts`), the **BodyParts3D 4.0** adult male reference dataset (**2,234** base meshes, **3,432** FMA concepts), shared/male anatomical enhancements (**+47** shared, **+20** male), an optional pregnancy/placenta layer (**+8** parts), and a co-registered **Female Anatomy Overlay v3.0** (**92** parts / **133.8k** triangles: **84** HuBMAP HRA CC BY 4.0 meshes + **8** anatomically aligned procedural reconstructions, replacing **45** male-specific/pelvic parts for **2,401** total bundled parts: **2,301** active male and **2,328** active female parts), it unites 3D anatomy with a **Universal Connected Study Workspace (`#/study?...`)**, a **Universal Knowledge & Curriculum Coverage Registry (`16` domains · `280` chapters · `296` topics: `243` 3D-mapped, `52` text/2D, `1` planned)**, a **Worldwide Syllabus Navigator** (`13` curriculum alignment references + custom syllabus local matching), unified cross-domain search, and a universal **Teacher & Professor Workspace**.
+**Alphatomy** is a connected, searchable, syllabus-aware 3D human anatomy and human sciences learning platform for Grades 6–12, FSc pre-medical, MDCAT, CBSE, A-Level, MBBS/MD, nursing/allied health, BS/MPhil/PhD biosciences, and educators. Built with React 19, TypeScript 5.9, Three.js, Cloudflare Workers + D1 (`worker/app.ts`) alongside an Express 5 local server (`server.ts`), the **BodyParts3D 4.0** adult male reference dataset (**2,234** base meshes, **3,432** FMA concepts), shared/male anatomical enhancements (**+47** shared, **+20** male), an optional pregnancy/placenta layer (**+8** parts), and a co-registered **Female Anatomy Overlay v3.0** (**92** parts / **133.8k** triangles: **84** HuBMAP HRA CC BY 4.0 meshes + **8** anatomically aligned procedural reconstructions, replacing **45** male-specific/pelvic parts for **2,401** total distinct bundled meshes: **2,301** active male and **2,328** active female parts), it unites 3D anatomy with a **Universal Connected Study Workspace (`#/study?...`)**, a **Universal Knowledge & Curriculum Coverage Registry (`16` domains · `280` chapters · `296` topics: `243` 3D-mapped, `52` text/2D, `1` planned)**, a **Worldwide Syllabus Navigator** (`13` curriculum alignment references + custom syllabus local matching), unified cross-domain search, and a universal **Teacher & Professor Workspace**.
 
 ## Key Capabilities
 
@@ -22,10 +22,11 @@
 
 ## Technology Stack
 
-- **Frontend:** React 19, TypeScript 5.9, Vite 8, Express (`server.ts` serving Vite + optional `/api/youtube/search` proxy)
+- **Frontend:** React 19, TypeScript 5.9, Vite 8, Tailwind CSS v4, Recharts 3.8, Lucide React
 - **3D Engine:** Three.js (`OrbitControls`, `RoomEnvironment`, merged-geometry GPU `DataTexture` shader architecture)
-- **Visualization & UI:** Recharts 3.8, Tailwind CSS v4, Lucide React
-- **Persistence:** IndexedDB (`Anatomy360StudyDB`) with automatic `localStorage` migration & fallback (optional `YOUTUBE_API_KEY` server-side env var for live YouTube Data API v3 search; full curated experience works locally without API keys)
+- **Backend & Edge Runtime:** Cloudflare Workers + D1 (`worker/index.ts`, `worker/app.ts`) for production edge API + `.bin.gz` decompression; Express 5 (`server.ts`) + `node:sqlite` (or optional Cloud SQL PostgreSQL via Drizzle ORM) for local development & optional Node hosting
+- **Optional Cloud & Commercial Integrations:** Firebase Auth + Firestore classrooms (`firestore.rules`), Whop embedded checkout & webhook verification (`@whop/checkout`), Gemini API study navigator proxy (`@google/genai`), YouTube Data API v3 proxy
+- **Client Persistence:** IndexedDB (`Anatomy360StudyDB`) with automatic `localStorage` migration & fallback
 
 ## Installation & Commands
 
@@ -33,32 +34,35 @@ Requires **Node.js 22.13+** and **npm**.
 
 ```sh
 npm install
-npm run dev                  # Starts dev server on http://localhost:3000
+npm run dev                  # Starts Express + Vite dev server on http://localhost:3000
 npm run check                # TypeScript type-check (tsc --noEmit)
 npm run lint                 # Static lint (oxlint app web)
-npm run validate:atlas       # Verifies 2,234 meshes, 3,432 concepts, and 15 binary buffers
+npm run validate:atlas       # Verifies 2,234 base meshes, 3,432 concepts, and 15 binary buffers
 npm run validate:interactions# Verifies non-overlapping explosion layout & tap/drag state
 npm run validate:content     # Validates registry, FMA mappings, lessons, quizzes, & provenance
 npm test                     # Runs automated unit & platform integrity tests
-npx --yes tsx --test app/*.test.ts # Runs modular TypeScript test suites (registry, syllabus, education, graphics, store)
+npx --yes tsx --test app/*.test.ts worker/*.test.ts server/*.test.ts
 npm run validate:all         # Runs check + lint + all validations + tests
-npm run build                # Builds static production bundle to dist/
+npm run build:cf             # Builds production bundle to dist/ for Cloudflare Workers + Assets
 ```
 
-## Asset Organization, Curriculum & Scalability Guides
+## Asset Organization, Acquisition & Architecture Guides
 
+- [`docs/acquisition/BUYER_OVERVIEW.md`](docs/acquisition/BUYER_OVERVIEW.md) & `#/acquisition` — Interactive acquisition readiness showcase, live buyer demo guide & due-diligence documentation index (`docs/acquisition/`).
 - [`CURRICULUM_ALIGNMENT.md`](CURRICULUM_ALIGNMENT.md) — Alignment and provenance across 13 national, board, regulator, and university references with geographic/adoption caveats.
 - [`EDUCATION_COVERAGE_MATRIX.md`](EDUCATION_COVERAGE_MATRIX.md) — Coverage matrix across all 16 biomedical & clinical domains (A–P), including explicit `asset_missing` disclosures for Histology microscopy and Radiology imaging.
 - [`EDUCATION_ARCHITECTURE.md`](EDUCATION_ARCHITECTURE.md) — Technical architecture of `app/education/`, `app/registry/`, `app/syllabus/`, unified search, and universal educator exports.
 - [`CONTENT_PACK_GUIDE.md`](CONTENT_PACK_GUIDE.md) — Schema & authoring instructions for adding new anatomical structures, lessons, quizzes, histology slots, or additional 3D atlas bundles without modifying application code.
 - [`PRODUCTION_READINESS_CHECKLIST.md`](PRODUCTION_READINESS_CHECKLIST.md) — Automated verification audit vs. manual release checks.
-- [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md) — Complete audited attribution and license inventory (MIT, ISC, CC BY 4.0).
+- [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md) — Complete audited attribution and license inventory (MIT, ISC, Apache-2.0, CC BY 4.0).
 
-## Cloudflare Pages Deployment
+## Cloudflare Workers + D1 Deployment (`wrangler.jsonc`)
 
-Anatomy 360 compiles to a purely static bundle in `dist/` using hash routing (`#/...`):
+Alphatomy deploys as a **Cloudflare Worker (`human-atlas`) with Workers Assets (`./dist`) and Cloudflare D1 (`alphatomy-db`)**:
 
-1. Push repository to GitHub and connect via **Cloudflare Dashboard -> Workers & Pages -> Create -> Pages**.
-2. Build command: `npm run build` · Build output directory: `dist` · Env var: `NODE_VERSION = 22`.
+1. Apply D1 migrations: `npx wrangler d1 migrations apply alphatomy-db --remote`
+2. Build static assets: `npm run build:cf`
+3. Deploy Worker + Assets: `npx wrangler deploy`
+4. Configure runtime secrets in Cloudflare Dashboard / Wrangler Secrets (`AI_QUOTA_SIGNING_SECRET`, optional `GEMINI_API_KEY`, `YOUTUBE_API_KEY`, `ACQUISITION_CONTACT_EMAIL`, and payment keys if activating live billing).
 
-> **Educational Disclaimer:** Anatomy 360 is strictly an educational reference platform and is not intended for clinical diagnosis, patient treatment, or surgical planning.
+> **Educational Disclaimer:** Alphatomy is strictly an educational reference platform and is not intended for clinical diagnosis, patient treatment, or surgical planning.

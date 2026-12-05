@@ -46,7 +46,7 @@ const MOBILE_GROUPS: { id: ToolCategoryId; label: string; routes: AppRoute[] }[]
   {
     id: 'commercial_legal',
     label: 'Plans, Policies & Support',
-    routes: ['features', 'pricing', 'terms', 'privacy', 'refunds', 'contact'],
+    routes: ['features', 'pricing', 'acquisition', 'terms', 'privacy', 'refunds', 'contact'],
   },
 ];
 

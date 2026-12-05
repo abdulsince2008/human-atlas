@@ -37,22 +37,37 @@ async function serveModelWithGzipFallback(request: Request, env: EdgeEnv): Promi
   });
 }
 
+function withBaselineSecurityHeaders(res: Response): Response {
+  const headers = new Headers(res.headers);
+  if (!headers.has('X-Content-Type-Options')) {
+    headers.set('X-Content-Type-Options', 'nosniff');
+  }
+  if (!headers.has('Referrer-Policy')) {
+    headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
+  }
+  return new Response(res.body, {
+    status: res.status,
+    statusText: res.statusText,
+    headers,
+  });
+}
+
 export default {
   async fetch(request: Request, env: EdgeEnv): Promise<Response> {
     const url = new URL(request.url);
 
     if (url.pathname.startsWith('/api/')) {
-      return handleEdgeRequest(request, env);
+      return withBaselineSecurityHeaders(await handleEdgeRequest(request, env));
     }
 
     if (url.pathname.startsWith('/models/') && url.pathname.endsWith('.bin')) {
-      return serveModelWithGzipFallback(request, env);
+      return withBaselineSecurityHeaders(await serveModelWithGzipFallback(request, env));
     }
 
     if (env.ASSETS) {
-      return env.ASSETS.fetch(request);
+      return withBaselineSecurityHeaders(await env.ASSETS.fetch(request));
     }
 
-    return new Response('ASSETS binding is required.', { status: 500 });
+    return withBaselineSecurityHeaders(new Response('ASSETS binding is required.', { status: 500 }));
   },
 };

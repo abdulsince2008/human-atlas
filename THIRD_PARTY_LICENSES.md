@@ -1,6 +1,6 @@
 # Third-Party Licenses & Attribution
 
-This document records the audited origin, license, commercial-use status, and attribution requirements for every external dataset, open-source package, and font/asset used in **Anatomy 360**.
+This document records the audited origin, license, commercial-use status, and attribution requirements for every external dataset, open-source package, and font/asset used in **Alphatomy**.
 
 ## 1. 3D Anatomical Dataset & Meshes
 
@@ -14,7 +14,7 @@ This document records the audited origin, license, commercial-use status, and at
 - **Modification Permitted:** Yes (adapted to meters/Y-up, simplified via `meshoptimizer` with 0.2% relative error bound, quantized int16 normals, packed into 15 binary chunks under `public/models/`)
 - **Required Attribution:**
   > "BodyParts3D, © The Database Center for Life Science licensed under CC Attribution 4.0 International."
-- **Where Used:** `public/models/atlas.json` and `public/models/body-0.bin` through `public/models/body-14.bin(.gz)`, rendered in `app/scene.tsx`.
+- **Where Used:** `public/models/atlas.json` and `public/models/body-0.bin.gz` through `public/models/body-14.bin.gz`, rendered in `app/scene.tsx`.
 - **Source Publication:** Mitsuhashi et al. (2009), *BodyParts3D: 3D structure database for anatomical concepts*, Nucleic Acids Research, https://doi.org/10.1093/nar/gkn613
 
 ### HuBMAP Human Reference Atlas 3D Reference Library (Shared, Male, Female v3.0 & Optional Layers)
@@ -47,38 +47,43 @@ This document records the audited origin, license, commercial-use status, and at
 
 ---
 
-## 3. Runtime & Visualization Dependencies (Audited against `package.json`)
+## 3. Runtime, Backend & UI Dependencies (Audited against `package.json`)
 
-| Package | Version in `package.json` | License | Repository / Source | Purpose in Anatomy 360 |
-|---|---|---|---|---|
-| **three** | `^0.159.0` | MIT | https://github.com/mrdoob/three.js | WebGL 3D scene engine, OrbitControls, RoomEnvironment, Raycaster |
-| **react** / **react-dom** | `19.2.6` | MIT | https://github.com/facebook/react | UI component runtime |
-| **recharts** | `3.8.0` | MIT | https://github.com/recharts/recharts | Study Dashboard per-system bar charts |
-| **lucide-react** | `1.31.0` | ISC | https://github.com/lucide-icons/lucide | UI affordance iconography |
-| **@base-ui/react** / **@shadcn/react** | `1.7.0` / `0.3.0` | MIT | https://base-ui.com / https://ui.shadcn.com | Accessible sheets, sliders, switches, combobox primitives |
-| **cmdk** | `1.1.1` | MIT | https://github.com/pacocoursey/cmdk | Accessible combobox list behavior |
-| **date-fns** | `4.1.0` | MIT | https://github.com/date-fns/date-fns | Date/time formatting utilities |
-| **tailwindcss** | `4.2.1` | MIT | https://github.com/tailwindlabs/tailwindcss | CSS utility & design token system |
-| **class-variance-authority** / **clsx** / **tailwind-merge** | `0.7.1` / `2.1.1` / `3.6.0` | Apache-2.0 / MIT | NPM registry | Class composition helpers |
-| **pptxgenjs** / **jspdf** | `^4.0.1` / `^4.2.0` | MIT | https://github.com/gitbrent/PptxGenJS · https://github.com/parallax/jsPDF | Client-side PowerPoint (`.pptx`) & PDF (`.pdf`) study/educator exports |
-| **meshoptimizer** (dev/build tool) | `^1.2.0` | MIT | https://github.com/zeux/meshoptimizer | Offline mesh compression during asset build |
+| Package | Version in `package.json` | License | Purpose in Alphatomy |
+|---|---|---|---|
+| **three** | `^0.159.0` | MIT | WebGL 3D scene engine, OrbitControls, RoomEnvironment, Raycaster |
+| **react** / **react-dom** | `19.2.6` | MIT | UI component runtime |
+| **recharts** | `3.8.0` | MIT | Study Dashboard per-system bar charts |
+| **lucide-react** | `1.31.0` | ISC | UI affordance iconography |
+| **@base-ui/react** / **@shadcn/react** | `1.7.0` / `0.3.0` | MIT | Accessible UI primitives |
+| **cmdk** / **input-otp** / **embla-carousel-react** / **react-day-picker** / **react-resizable-panels** | `1.1.1` / `1.4.2` / `8.5.2` / `9.8.1` / `4.5.8` | MIT | UI widget helpers |
+| **date-fns** | `4.1.0` | MIT | Date/time formatting utilities |
+| **tailwindcss** / **tw-animate-css** | `4.2.1` / `1.4.0` | MIT | CSS utility & design token system |
+| **class-variance-authority** / **clsx** / **tailwind-merge** | `0.7.1` / `2.1.1` / `3.6.0` | Apache-2.0 / MIT | Class composition helpers |
+| **pptxgenjs** / **jspdf** | `^4.0.1` / `^4.2.1` | MIT | Client-side PowerPoint (`.pptx`) & PDF (`.pdf`) exports |
+| **express** | `^5.3.0` | MIT | Local Node development/API server (`server.ts`) |
+| **firebase** / **firebase-admin** | `^13.4.0` / `^14.5.1` | Apache-2.0 | Optional Auth, Firestore classrooms & server ID token verification |
+| **@whop/checkout** | `^0.7.0` | MIT | Embedded Whop billing checkout component |
+| **@google/genai** | `^3.6.1` | Apache-2.0 | Gemini API type/SDK support |
+| **drizzle-orm** / **pg** / **dotenv** | `^0.45.4` / `^8.23.1` / `^18.0.10` | Apache-2.0 / MIT / BSD-2-Clause | Optional Cloud SQL PostgreSQL ORM & env loader |
+| **meshoptimizer** / **vite-plugin-pwa** / **tsx** / **eslint** / **oxlint** / **drizzle-kit** | Dev & build tooling | MIT / Apache-2.0 | Build-time mesh optimization, PWA manifest, linting & migrations |
 
 ### Wikimedia Commons CC-Licensed Educational Media (`public/media/`)
-- **Histology Light Micrographs (`public/media/histology/`):** 10 verified Creative Commons (`CC0` / `CC BY` / `CC BY-SA`) light-microscopy images (trachea epithelium, compact bone osteon, cardiac muscle, cerebellum cortex, lung alveoli, renal glomerulus, liver lobule, muscular artery, lymph node cortex, thick skin epidermis), credited per-image inside `app/data/histology-data.ts`.
-- **De-Identified Normal Radiology Plates (`public/media/radiology/`):** 5 verified Creative Commons (`CC0` / `CC BY` / `CC BY-SA`) normal reference scans (Chest PA X-ray, Brain CT, Brain T2 MRI, Renal Ultrasound, Foot DP X-ray), credited per-image inside `app/data/radiology-data.ts`.
+- **Histology Light Micrographs (`public/media/histology/`):** 10 verified Creative Commons (`CC0` / `CC BY` / `CC BY-SA`) light-microscopy images, credited per-image inside `app/data/histology-data.ts`.
+- **De-Identified Normal Radiology Plates (`public/media/radiology/`):** 5 verified Creative Commons (`CC0` / `CC BY` / `CC BY-SA`) normal reference scans, credited per-image inside `app/data/radiology-data.ts`.
 
 ---
 
 ## 4. Fonts & Browser Storage
 
 - **Typography:** Plus Jakarta Sans, DM Sans, and IBM Plex Mono (Open Font License 1.1 / system sans-serif fallbacks).
-- **Client Persistence:** Browser-native **IndexedDB** (`Anatomy360StudyDB`) and **Web Storage** (`localStorage`), keeping all student progress and bookmarks on the user's device.
+- **Client Persistence:** Browser-native **IndexedDB** (`Anatomy360StudyDB`) and **Web Storage** (`localStorage`), keeping all student progress and bookmarks on the user's device unless signed into optional Firebase Classroom sync.
 
 ---
 
 ## 5. Unavailable / Excluded Assets (Honest Scope Disclosure)
 
-- **Female & Shared Coverage Disclosures:** Systemic female cranium/thorax/limbs (`2,189` base parts, `94.0%`) remain reused from BodyParts3D adult male meshes while the `92`-part Female v3.0 overlay handles female bony pelvis, urinary bladder/urethra, female pelvic vessels, reproductive viscera, external vulva, and mammary glands (`2,328` active Female parts). Remaining open gaps across Male (`79` gap meshes) and Female (`113` gap meshes) include the thyroid & parathyroid glands, middle/inner ear ossicles & cochlea, thoracic duct & regional lymph node chains, cranial meninges beyond tentorium, female pelvic floor musculature, ovarian/vaginal/clitoral arterial vessels, and male bulbourethral glands & pampiniform plexus (detailed in `ANATOMY360_COMPLETE_ANATOMY_COVERAGE_AUDIT.md`).
-- **Pediatric Reference 3D Model:** Not bundled in `public/models/`. Listed with explicit asset and FMA concept requirements.
+- **Female & Shared Coverage Disclosures:** Systemic female cranium/thorax/limbs (`2,189` base parts, `94.0%`) remain reused from BodyParts3D adult male meshes while the `92`-part Female v3.0 overlay handles female bony pelvis, urinary bladder/urethra, female pelvic vessels, reproductive viscera, external vulva, and mammary glands (`2,328` active Female parts). Remaining open gaps across Male (`79` gap meshes) and Female (`113` gap meshes) are documented in `ANATOMY360_COMPLETE_ANATOMY_COVERAGE_AUDIT.md`.
+- **Pediatric Reference 3D Model:** Not bundled in `public/models/`.
 - **Per-Chapter Clinical Microscopy & Radiology Libraries:** `public/media/histology/` (10 starter micrographs) and `public/media/radiology/` (5 normal starter plates) supplement written modules, while complete per-chapter `C1–C18` and `N1–N14` clinical slide/smear/DICOM series remain `asset_required`.
-- **Z-Anatomy (`Z-Anatomy/Models`):** Excluded pending per-asset license harmonization so Anatomy 360 maintains clean MIT + CC BY 4.0 distribution terms.
+- **Z-Anatomy (`Z-Anatomy/Models`):** Excluded pending per-asset license harmonization so Alphatomy maintains clean MIT + CC BY 4.0 distribution terms.

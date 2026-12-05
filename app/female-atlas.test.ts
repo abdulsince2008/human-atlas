@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { gunzipSync } from 'node:zlib';
 import type { Atlas } from './anatomy';
 import {
   FEMALE_ATLAS_PROVENANCE,
@@ -41,9 +42,13 @@ test('female overlay v3.0 manifest contains 92 valid parts (84 HuBMAP + 8 proced
   assert.equal(femaleAtlas.parts.length, 92);
   assert.equal(femaleAtlas.concepts.length, FEMALE_ATLAS_PROVENANCE.totalConcepts);
   assert.equal(femaleAtlas.chunks.length, FEMALE_ATLAS_PROVENANCE.chunkCount);
-  const binPath = path.resolve('public', femaleAtlas.chunks[0].url.replace(/^\//, ''));
-  assert.equal(fs.existsSync(binPath), true);
-  const bin = fs.readFileSync(binPath);
+  const chunk = femaleAtlas.chunks[0];
+  const binPath = path.resolve('public', chunk.url.replace(/^\//, ''));
+  const gzPath = chunk.gzip ? path.resolve('public', chunk.gzip.replace(/^\//, '')) : `${binPath}.gz`;
+  const hasRaw = fs.existsSync(binPath);
+  const hasGz = fs.existsSync(gzPath);
+  assert.equal(hasRaw || hasGz, true, `Expected either ${binPath} or ${gzPath} to exist`);
+  const bin = hasRaw ? fs.readFileSync(binPath) : gunzipSync(fs.readFileSync(gzPath));
 
   let totalTriangles = 0;
   let hubmapV15 = 0;

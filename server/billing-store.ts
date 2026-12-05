@@ -11,6 +11,11 @@ import {
   type QuotaTransaction,
   type SubscriptionPlanId,
 } from '../app/ai/quota';
+import {
+  buildAcquisitionReferenceCode,
+  type PersistedAcquisitionEnquiryRecord,
+  type ValidatedAcquisitionEnquiry,
+} from '../app/commercial/acquisition';
 import type { CommercialPlanId } from '../app/commercial/commercial-config';
 import {
   normalizeReferralCode,
@@ -361,6 +366,22 @@ export class DurableBillingStore {
 
       CREATE INDEX IF NOT EXISTS idx_teacher_referral_code ON teacher_referral_profiles(referral_code);
       CREATE INDEX IF NOT EXISTS idx_affiliate_ledger_affiliate ON affiliate_commission_ledger(affiliate_id, created_at DESC);
+
+      CREATE TABLE IF NOT EXISTS acquisition_enquiries (
+        id TEXT PRIMARY KEY,
+        reference_code TEXT NOT NULL UNIQUE,
+        name TEXT NOT NULL,
+        email TEXT NOT NULL,
+        organization TEXT,
+        interest_type TEXT NOT NULL,
+        offer_or_budget TEXT,
+        message TEXT NOT NULL,
+        source_route TEXT NOT NULL DEFAULT '/acquisition',
+        status TEXT NOT NULL DEFAULT 'received',
+        created_at INTEGER NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_acquisition_enquiries_created ON acquisition_enquiries(created_at DESC);
     `);
   }
 
@@ -1045,6 +1066,41 @@ export class DurableBillingStore {
     return rows.map((r) => this.mapAffiliateRow(r));
   }
 
+  createAcquisitionEnquiry(
+    input: ValidatedAcquisitionEnquiry,
+  ): PersistedAcquisitionEnquiryRecord {
+    const id = `inq_${crypto.randomBytes(10).toString('hex')}`;
+    const referenceCode = buildAcquisitionReferenceCode(id);
+    const now = Date.now();
+    this.db
+      .prepare(
+        `INSERT INTO acquisition_enquiries (
+          id, reference_code, name, email, organization, interest_type,
+          offer_or_budget, message, source_route, status, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'received', ?)`,
+      )
+      .run(
+        id,
+        referenceCode,
+        input.name,
+        input.email,
+        input.organization,
+        input.interestType,
+        input.offerOrBudget,
+        input.message,
+        input.sourceRoute,
+        now,
+      );
+
+    return {
+      id,
+      referenceCode,
+      ...input,
+      status: 'received',
+      createdAt: now,
+    };
+  }
+
   getAffiliateStatsForPartner(affiliateId: string): {
     totalReferrals: number;
     netPaidReferrals: number;
@@ -1305,6 +1361,9 @@ export interface AsyncBillingStore {
     record: AccountBillingRecord,
     nowMs?: number,
   ): Promise<PublicBillingEntitlementSummary>;
+  createAcquisitionEnquiry(
+    input: ValidatedAcquisitionEnquiry,
+  ): Promise<PersistedAcquisitionEnquiryRecord>;
 }
 
 export function toAsyncBillingStore(store: DurableBillingStore | AsyncBillingStore): AsyncBillingStore {
@@ -1348,6 +1407,7 @@ export function toAsyncBillingStore(store: DurableBillingStore | AsyncBillingSto
     toLegacyAiEntitlementAccount: async (record) => store.toLegacyAiEntitlementAccount(record),
     toPublicEntitlementSummary: async (record, nowMs) =>
       store.toPublicEntitlementSummary(record, nowMs),
+    createAcquisitionEnquiry: async (input) => store.createAcquisitionEnquiry(input),
   };
 }
 

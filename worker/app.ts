@@ -22,6 +22,11 @@ import {
   type AiDirectorRequest,
 } from '../app/ai/presentation-director';
 import {
+  ACQUISITION_PUBLIC_STATUS,
+  validateAcquisitionEnquiryInput,
+  type AcquisitionPublicConfig,
+} from '../app/commercial/acquisition';
+import {
   buildTeacherReferralDashboardSummary,
   normalizeReferralCode,
   resolveReferralTier,
@@ -248,6 +253,29 @@ function checkAndRecordRateLimit(accountId: string, nowMs = Date.now()): boolean
   }
   recent.push(nowMs);
   rateLimitWindow.set(accountId, recent);
+  return true;
+}
+
+const enquiryRateLimitWindow = new Map<string, number[]>();
+
+function checkEnquiryRateLimit(clientKey: string, nowMs = Date.now()): boolean {
+  const windowMs = 600_000; // 10 minutes
+  const maxPerWindow = 5;
+  if (enquiryRateLimitWindow.size > 500) {
+    for (const [k, ts] of enquiryRateLimitWindow.entries()) {
+      const fresh = ts.filter((t) => nowMs - t < windowMs);
+      if (fresh.length === 0) enquiryRateLimitWindow.delete(k);
+      else enquiryRateLimitWindow.set(k, fresh);
+    }
+  }
+  const key = `acq:${clientKey || 'anon'}`;
+  const recent = (enquiryRateLimitWindow.get(key) ?? []).filter((t) => nowMs - t < windowMs);
+  if (recent.length >= maxPerWindow) {
+    enquiryRateLimitWindow.set(key, recent);
+    return false;
+  }
+  recent.push(nowMs);
+  enquiryRateLimitWindow.set(key, recent);
   return true;
 }
 
@@ -2499,6 +2527,100 @@ export async function handleEdgeRequest(request: Request, env: EdgeEnv): Promise
       console.error('Failed to resolve referral code:', error);
       return jsonResponse(
         { ok: false, code: 'REFERRAL_STORE_ERROR', error: 'Unable to resolve referral code.' },
+        500,
+      );
+    }
+  }
+
+  // 17. GET /api/acquisition/config (public metadata only — never exposes enquiries PII or secrets)
+  if (method === 'GET' && pathname === '/api/acquisition/config') {
+    const contactEmail =
+      env.ACQUISITION_CONTACT_EMAIL?.trim() || env.COMMERCIAL_SUPPORT_EMAIL?.trim() || null;
+    const payload: AcquisitionPublicConfig = {
+      ok: true,
+      status: ACQUISITION_PUBLIC_STATUS.statusCode,
+      statusLabel: ACQUISITION_PUBLIC_STATUS.statusLabel,
+      revenueDisclosure: ACQUISITION_PUBLIC_STATUS.revenueDisclosure,
+      enquiryBackendReady: Boolean(env.DB),
+      contactEmail,
+      mailtoFallbackAvailable: Boolean(contactEmail),
+    };
+    return jsonResponse(payload, 200);
+  }
+
+  // 18. POST /api/acquisition/enquiries (origin-checked, honeypot-filtered, rate-limited D1 insert)
+  if (method === 'POST' && pathname === '/api/acquisition/enquiries') {
+    if (!verifySameOriginOrHeader(request)) {
+      return jsonResponse(
+        {
+          ok: false,
+          code: 'FORBIDDEN_ORIGIN',
+          error: 'Origin validation failed for acquisition enquiry submission.',
+        },
+        403,
+      );
+    }
+
+    const clientIp =
+      request.headers.get('cf-connecting-ip') ||
+      request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
+      'unknown';
+    if (!checkEnquiryRateLimit(clientIp)) {
+      return jsonResponse(
+        {
+          ok: false,
+          code: 'ENQUIRY_RATE_LIMITED',
+          error: 'Too many acquisition enquiries submitted recently. Please wait a few minutes and try again.',
+        },
+        429,
+      );
+    }
+
+    const storeOrRes = requireDatabase(env);
+    if (storeOrRes instanceof Response) return storeOrRes;
+
+    try {
+      const bodyResult = await readRawBodyLimited(request);
+      if (!bodyResult.ok) return bodyResult.response;
+      let body: Record<string, unknown>;
+      try {
+        body = parseJsonObjectSafe(bodyResult.rawBody);
+      } catch {
+        return jsonResponse({ ok: false, code: 'INVALID_JSON', error: 'Invalid JSON body.' }, 400);
+      }
+
+      const validated = validateAcquisitionEnquiryInput(body);
+      if (!validated.ok) {
+        return jsonResponse(
+          {
+            ok: false,
+            code: validated.code,
+            field: validated.field,
+            error: validated.error,
+          },
+          400,
+        );
+      }
+
+      const saved = await storeOrRes.createAcquisitionEnquiry(validated.value);
+      return jsonResponse(
+        {
+          ok: true,
+          enquiryId: saved.id,
+          referenceCode: saved.referenceCode,
+          receivedAt: saved.createdAt,
+          status: saved.status,
+        },
+        201,
+      );
+    } catch (error) {
+      console.error('Failed to persist acquisition enquiry:', error);
+      return jsonResponse(
+        {
+          ok: false,
+          code: 'ENQUIRY_STORE_ERROR',
+          error: 'Unable to record acquisition enquiry right now.',
+        },
         500,
       );
     }

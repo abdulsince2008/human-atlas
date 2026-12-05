@@ -2,11 +2,17 @@ import crypto from 'node:crypto';
 import { desc, eq } from 'drizzle-orm';
 import { AI_SUBSCRIPTION_PLANS, type EntitlementAccount, type SubscriptionPlanId } from '../app/ai/quota';
 import {
+  buildAcquisitionReferenceCode,
+  type PersistedAcquisitionEnquiryRecord,
+  type ValidatedAcquisitionEnquiry,
+} from '../app/commercial/acquisition';
+import {
   normalizeReferralCode,
   type TeacherReferralProfile,
 } from '../app/commercial/referral-program';
 import { getDb } from '../src/db/index.ts';
 import {
+  acquisitionEnquiries,
   affiliateCommissionLedger,
   billingAccounts,
   billingTransactions,
@@ -997,6 +1003,39 @@ export class PostgresBillingStore implements AsyncBillingStore {
       this.getTransactionsForAccount(record.accountId, 12),
     ]);
     return buildPublicEntitlementSummary(record, legacyAi, txs, nowMs);
+  }
+
+  async createAcquisitionEnquiry(
+    input: ValidatedAcquisitionEnquiry,
+  ): Promise<PersistedAcquisitionEnquiryRecord> {
+    try {
+      const db = getDb();
+      const id = `inq_${crypto.randomBytes(10).toString('hex')}`;
+      const referenceCode = buildAcquisitionReferenceCode(id);
+      const now = Date.now();
+      await db.insert(acquisitionEnquiries).values({
+        id,
+        referenceCode,
+        name: input.name,
+        email: input.email,
+        organization: input.organization,
+        interestType: input.interestType,
+        offerOrBudget: input.offerOrBudget,
+        message: input.message,
+        sourceRoute: input.sourceRoute,
+        status: 'received',
+        createdAt: now,
+      });
+      return {
+        id,
+        referenceCode,
+        ...input,
+        status: 'received',
+        createdAt: now,
+      };
+    } catch (error) {
+      this.wrapError('createAcquisitionEnquiry', error);
+    }
   }
 }
 

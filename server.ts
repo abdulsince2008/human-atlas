@@ -7,6 +7,11 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import { toPublicQuotaSummary, type SubscriptionPlanId, type VerifiedPaymentEvent } from './app/ai/quota';
 import type { AiExplorerContext } from './app/ai/navigator-contract';
 import {
+  ACQUISITION_PUBLIC_STATUS,
+  validateAcquisitionEnquiryInput,
+  type AcquisitionPublicConfig,
+} from './app/commercial/acquisition';
+import {
   buildTeacherReferralDashboardSummary,
   normalizeReferralCode,
   resolveReferralTier,
@@ -178,6 +183,12 @@ function verifySameOriginOrHeader(req: Request, res: Response, next: NextFunctio
 async function startServer() {
   const app = express();
   app.set('trust proxy', true);
+
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    next();
+  });
 
   app.use(
     express.json({
@@ -1289,6 +1300,88 @@ async function startServer() {
     } catch (error) {
       console.error('Failed to resolve referral code:', error);
       res.status(500).json({ ok: false, code: 'REFERRAL_STORE_ERROR', error: 'Unable to resolve referral code.' });
+    }
+  });
+
+  const acqRateWindow = new Map<string, number[]>();
+  const allowEnquiryRate = (ipKey: string, nowMs = Date.now()): boolean => {
+    const windowMs = 600_000;
+    const maxPerWindow = 5;
+    if (acqRateWindow.size > 500) {
+      for (const [k, ts] of acqRateWindow.entries()) {
+        const fresh = ts.filter((t) => nowMs - t < windowMs);
+        if (fresh.length === 0) acqRateWindow.delete(k);
+        else acqRateWindow.set(k, fresh);
+      }
+    }
+    const recent = (acqRateWindow.get(ipKey) ?? []).filter((t) => nowMs - t < windowMs);
+    if (recent.length >= maxPerWindow) {
+      acqRateWindow.set(ipKey, recent);
+      return false;
+    }
+    recent.push(nowMs);
+    acqRateWindow.set(ipKey, recent);
+    return true;
+  };
+
+  app.get('/api/acquisition/config', (_req, res) => {
+    const contactEmail =
+      process.env.ACQUISITION_CONTACT_EMAIL?.trim() ||
+      process.env.COMMERCIAL_SUPPORT_EMAIL?.trim() ||
+      null;
+    const payload: AcquisitionPublicConfig = {
+      ok: true,
+      status: ACQUISITION_PUBLIC_STATUS.statusCode,
+      statusLabel: ACQUISITION_PUBLIC_STATUS.statusLabel,
+      revenueDisclosure: ACQUISITION_PUBLIC_STATUS.revenueDisclosure,
+      enquiryBackendReady: true,
+      contactEmail,
+      mailtoFallbackAvailable: Boolean(contactEmail),
+    };
+    res.json(payload);
+  });
+
+  app.post('/api/acquisition/enquiries', verifySameOriginOrHeader, async (req, res) => {
+    const ipKey = req.ip || req.socket.remoteAddress || 'unknown';
+    if (!allowEnquiryRate(ipKey)) {
+      res.status(429).json({
+        ok: false,
+        code: 'ENQUIRY_RATE_LIMITED',
+        error: 'Too many acquisition enquiries submitted recently. Please wait a few minutes and try again.',
+      });
+      return;
+    }
+
+    try {
+      const rawBody =
+        req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+      const validated = validateAcquisitionEnquiryInput(rawBody);
+      if (!validated.ok) {
+        res.status(400).json({
+          ok: false,
+          code: validated.code,
+          field: validated.field,
+          error: validated.error,
+        });
+        return;
+      }
+
+      const store = await getAsyncBillingStore();
+      const saved = await store.createAcquisitionEnquiry(validated.value);
+      res.status(201).json({
+        ok: true,
+        enquiryId: saved.id,
+        referenceCode: saved.referenceCode,
+        receivedAt: saved.createdAt,
+        status: saved.status,
+      });
+    } catch (error) {
+      console.error('Failed to persist acquisition enquiry:', error);
+      res.status(500).json({
+        ok: false,
+        code: 'ENQUIRY_STORE_ERROR',
+        error: 'Unable to record acquisition enquiry right now.',
+      });
     }
   });
 
